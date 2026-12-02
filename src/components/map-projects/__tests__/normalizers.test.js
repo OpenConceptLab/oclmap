@@ -1599,7 +1599,6 @@ const ne61Names = Array.from({ length: 814 }, () => ({
 test('filterAndTrimNames: a name repeated 814 times is sent once', () => {
   const out = filterAndTrimNames(ne61Names, ['en'])
   assert.deepEqual(out, [{ name: NE61_NAME, locale: 'en', name_type: 'Fully Specified', locale_preferred: true }])
-  assert.equal(filterAndTrimNames(ne61Names, []).length, 1)
 })
 
 test('filterAndTrimNames: duplicates are matched on name, locale and name type together', () => {

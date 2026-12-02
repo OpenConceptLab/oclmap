@@ -637,12 +637,8 @@ const trimDescription = (d) => {
 
 /**
  * The most names one candidate sends to the AI Assistant, counted after
- * duplicates are dropped. It stops a concept with a runaway list of names from
- * swamping a row's request, and leaves ordinary concepts whole: no LOINC
- * concept has more than 49 names in all locales together, no ICD-11-WHO-Mapper
- * concept more than 2 distinct ones, and about 40 CIEL drugs (of 55,000-odd
- * concepts) have more than 50 English names, mostly brand names
- * (OpenConceptLab/ocl_issues#3088).
+ * duplicates are dropped: a backstop for runaway lists, set above what nearly
+ * every concept in LOINC, CIEL and ICD-11 carries (OpenConceptLab/ocl_issues#3088).
  */
 export const MAX_NAMES_PER_CANDIDATE = 50
 
@@ -700,13 +696,9 @@ export const filterAndTrimNames = (names, effectiveLocales) => {
     if (n.locale_preferred || isFullySpecified(n.name_type)) return 0
     return set.has(primarySubtag(n.locale)) ? 1 : 2
   }
-  const keep = new Set(
-    out.map((n, i) => ({ i, r: rank(n) }))
-      .sort((a, b) => a.r - b.r || a.i - b.i)
-      .slice(0, MAX_NAMES_PER_CANDIDATE)
-      .map(({ i }) => i)
-  )
-  return out.filter((_, i) => keep.has(i))
+  // Array sort is stable, so each rank keeps the source's order.
+  const keep = new Set([...out].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_NAMES_PER_CANDIDATE))
+  return out.filter(n => keep.has(n))
 }
 
 /**
