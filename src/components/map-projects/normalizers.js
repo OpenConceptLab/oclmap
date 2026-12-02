@@ -636,6 +636,17 @@ const trimDescription = (d) => {
 }
 
 /**
+ * The most names one candidate sends to the AI Assistant, counted after
+ * duplicates are dropped: a backstop for runaway lists, set above what nearly
+ * every concept in LOINC, CIEL and ICD-11 carries (OpenConceptLab/ocl_issues#3088).
+ */
+export const MAX_NAMES_PER_CANDIDATE = 50
+
+// `FULLY_SPECIFIED` (CIEL, LOINC) and `Fully Specified` (ICD-11) alike.
+const isFullySpecified = (nameType) =>
+  typeof nameType === 'string' && nameType.toLowerCase().replace(/[^a-z]/g, '') === 'fullyspecified'
+
+/**
  * Filter a list of `names[*]` entries by primary-subtag match against the
  * effective locale set, then trim each surviving entry to the LLM-relevant
  * fields. Names with no `locale` field pass through (defensive — typically
@@ -649,6 +660,12 @@ const trimDescription = (d) => {
  *     keep their full multi-locale set.
  *   - `effectiveLocales` populated → keep entries whose locale's primary
  *     subtag is in the set (case-insensitive), plus entries with no locale.
+ *   - A name repeated with the same name, locale and name type is sent once,
+ *     where it first appears, marked `locale_preferred` if any copy is.
+ *   - Past `MAX_NAMES_PER_CANDIDATE`, the preferred and fully specified names
+ *     are kept first, then names in the requested locales, then the rest, each
+ *     group in the source's order; the names kept stay in the source's order.
+ *     A list within the cap comes back in full and in order.
  *
  * Pure.
  */
@@ -657,15 +674,31 @@ export const filterAndTrimNames = (names, effectiveLocales) => {
   const set = new Set(uniqByPrimarySubtag(effectiveLocales))
   const filterActive = set.size > 0
   const out = []
+  const seen = new Map()
   for (const n of names) {
     if (!n) continue
     if (filterActive && n.locale) {
       const tag = primarySubtag(n.locale)
       if (tag && !set.has(tag)) continue
     }
-    out.push(trimName(n))
+    const trimmed = trimName(n)
+    const key = JSON.stringify([trimmed.name, trimmed.locale, trimmed.name_type])
+    const kept = seen.get(key)
+    if (kept) {
+      if (trimmed.locale_preferred) kept.locale_preferred = true
+      continue
+    }
+    seen.set(key, trimmed)
+    out.push(trimmed)
   }
-  return out
+  if (out.length <= MAX_NAMES_PER_CANDIDATE) return out
+  const rank = (n) => {
+    if (n.locale_preferred || isFullySpecified(n.name_type)) return 0
+    return set.has(primarySubtag(n.locale)) ? 1 : 2
+  }
+  // Array sort is stable, so each rank keeps the source's order.
+  const keep = new Set([...out].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_NAMES_PER_CANDIDATE))
+  return out.filter(n => keep.has(n))
 }
 
 /**
