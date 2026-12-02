@@ -28,6 +28,7 @@ import {
   compactProperty,
   stripConstantClassAndDatatype,
   filterAndTrimNames,
+  MAX_NAMES_PER_CANDIDATE,
   dropMissingBridgeTargets,
   filterAndTrimDescriptions,
   primarySubtag,
@@ -1581,6 +1582,105 @@ test('filterAndTrimNames: trim preserves locale_preferred only when true', () =>
   assert.equal('locale_preferred' in out[1], false)
   assert.equal('locale_preferred' in out[2], false)
   assert.equal('locale_preferred' in out[3], false)
+})
+
+// ============================================================================
+// filterAndTrimNames: duplicates dropped and a per-candidate cap
+// (OpenConceptLab/ocl_issues#3088).
+// ============================================================================
+
+// Shaped like ICD-11 NE61 as an AutoMatch run sent it: one name repeated 814
+// times, same locale and name type.
+const NE61_NAME = 'Harmful effects of or exposure to noxious substances, chiefly nonmedicinal as to source, not elsewhere classified'
+const ne61Names = Array.from({ length: 814 }, () => ({
+  name: NE61_NAME, locale: 'en', name_type: 'Fully Specified', locale_preferred: true
+}))
+
+test('filterAndTrimNames: a name repeated 814 times is sent once', () => {
+  const out = filterAndTrimNames(ne61Names, ['en'])
+  assert.deepEqual(out, [{ name: NE61_NAME, locale: 'en', name_type: 'Fully Specified', locale_preferred: true }])
+  assert.equal(filterAndTrimNames(ne61Names, []).length, 1)
+})
+
+test('filterAndTrimNames: duplicates are matched on name, locale and name type together', () => {
+  const names = [
+    { name: 'Fever', locale: 'en', name_type: 'FULLY_SPECIFIED', external_id: 'a' },
+    { name: 'Fever', locale: 'en', name_type: 'FULLY_SPECIFIED', external_id: 'b' }, // same three: dropped
+    { name: 'Fever', locale: 'en-GB', name_type: 'FULLY_SPECIFIED' },                // other locale: kept
+    { name: 'Fever', locale: 'en', name_type: 'SHORT' },                             // other name type: kept
+    { name: 'Fever', locale: 'en' },                                                 // no name type: kept
+    { name: 'Fever', locale: 'en' },                                                 // dropped
+    { name: 'fever', locale: 'en', name_type: 'SHORT' }                              // other spelling: kept
+  ]
+  const out = filterAndTrimNames(names, [])
+  assert.deepEqual(out, [
+    { name: 'Fever', locale: 'en', name_type: 'FULLY_SPECIFIED' },
+    { name: 'Fever', locale: 'en-GB', name_type: 'FULLY_SPECIFIED' },
+    { name: 'Fever', locale: 'en', name_type: 'SHORT' },
+    { name: 'Fever', locale: 'en' },
+    { name: 'fever', locale: 'en', name_type: 'SHORT' }
+  ])
+})
+
+test('filterAndTrimNames: the kept copy of a duplicate stays where it first appeared and keeps a later copy\'s locale_preferred', () => {
+  const names = [
+    { name: 'A', locale: 'en', name_type: 'SHORT' },
+    { name: 'B', locale: 'en', name_type: 'SHORT' },
+    { name: 'A', locale: 'en', name_type: 'SHORT', locale_preferred: true }
+  ]
+  const out = filterAndTrimNames(names, ['en'])
+  assert.deepEqual(out, [
+    { name: 'A', locale: 'en', name_type: 'SHORT', locale_preferred: true },
+    { name: 'B', locale: 'en', name_type: 'SHORT' }
+  ])
+  // The caller's entries are left as they were.
+  assert.equal('locale_preferred' in names[0], false)
+})
+
+test('filterAndTrimNames: a list within the cap and without duplicates comes back whole, in its own order', () => {
+  const names = Array.from({ length: MAX_NAMES_PER_CANDIDATE }, (_, i) => ({ name: `Name ${i}`, locale: 'en', name_type: i === 7 ? 'FULLY_SPECIFIED' : 'SYNONYM' }))
+  const out = filterAndTrimNames(names, ['en'])
+  assert.deepEqual(out.map(n => n.name), names.map(n => n.name))
+})
+
+test('filterAndTrimNames: past the cap, the preferred and fully specified names are kept first, and the order is the source\'s', () => {
+  const synonyms = Array.from({ length: MAX_NAMES_PER_CANDIDATE + 30 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' }))
+  const names = [
+    ...synonyms,
+    { name: 'Acetaminophen', locale: 'en', name_type: 'FULLY_SPECIFIED' },
+    { name: 'Paracetamol', locale: 'en', locale_preferred: true },
+    { name: 'Acétaminophène', locale: 'fr', name_type: 'Fully Specified' }
+  ]
+  const out = filterAndTrimNames(names, [])
+  assert.equal(out.length, MAX_NAMES_PER_CANDIDATE)
+  assert.deepEqual(out.slice(-3).map(n => n.name), ['Acetaminophen', 'Paracetamol', 'Acétaminophène'])
+  assert.deepEqual(out.slice(0, -3).map(n => n.name), synonyms.slice(0, MAX_NAMES_PER_CANDIDATE - 3).map(n => n.name))
+})
+
+test('filterAndTrimNames: past the cap, names in the requested locales are kept ahead of names with no locale', () => {
+  const noLocale = Array.from({ length: 10 }, (_, i) => ({ name: `Untagged ${i}` }))
+  const english = Array.from({ length: MAX_NAMES_PER_CANDIDATE }, (_, i) => ({ name: `English ${i}`, locale: 'en-US' }))
+  const out = filterAndTrimNames([...noLocale, ...english, { name: 'Français', locale: 'fr' }], ['en'])
+  assert.equal(out.length, MAX_NAMES_PER_CANDIDATE)
+  assert.deepEqual(out.map(n => n.name), english.map(n => n.name))
+})
+
+test('filterAndTrimNames: the cap counts names after duplicates are dropped', () => {
+  const distinct = Array.from({ length: 10 }, (_, i) => ({ name: `Name ${i}`, locale: 'en' }))
+  const out = filterAndTrimNames([...ne61Names, ...distinct], ['en'])
+  assert.equal(out.length, 11)
+  assert.equal(out[0].name, NE61_NAME)
+})
+
+test('buildRecommendableConceptEntry: an NE61-shaped candidate is sent with one name', () => {
+  const entry = buildRecommendableConceptEntry({
+    def: { reference: { code: 'NE61' }, display_name: NE61_NAME, names: ne61Names },
+    key: 'icd11|NE61', evidence: [], effectiveLocales: ['en']
+  })
+  assert.equal(entry.names.length, 1)
+  // The 814 names alone made the entry over 100 KB of JSON.
+  assert.ok(JSON.stringify(ne61Names).length > 100000)
+  assert.ok(JSON.stringify(entry).length < 1000)
 })
 
 // ============================================================================
