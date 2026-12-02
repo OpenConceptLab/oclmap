@@ -1657,10 +1657,10 @@ test('filterAndTrimNames: past the cap, the preferred and fully specified names 
   assert.deepEqual(out.slice(0, -3).map(n => n.name), synonyms.slice(0, MAX_NAMES_PER_CANDIDATE - 3).map(n => n.name))
 })
 
-test('filterAndTrimNames: past the cap, names in the requested locales are kept ahead of names with no locale', () => {
+test('filterAndTrimNames: past the cap, names in the requested locales are kept ahead of names with no usable locale', () => {
   const noLocale = Array.from({ length: 10 }, (_, i) => ({ name: `Untagged ${i}` }))
   const english = Array.from({ length: MAX_NAMES_PER_CANDIDATE }, (_, i) => ({ name: `English ${i}`, locale: 'en-US' }))
-  const out = filterAndTrimNames([...noLocale, ...english, { name: 'Français', locale: 'fr' }], ['en'])
+  const out = filterAndTrimNames([...noLocale, { name: 'Bad tag', locale: '-US' }, ...english, { name: 'Français', locale: 'fr' }], ['en'])
   assert.equal(out.length, MAX_NAMES_PER_CANDIDATE)
   assert.deepEqual(out.map(n => n.name), english.map(n => n.name))
 })

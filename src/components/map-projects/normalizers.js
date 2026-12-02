@@ -698,7 +698,7 @@ export const filterAndTrimNames = (names, effectiveLocales) => {
   if (out.length <= MAX_NAMES_PER_CANDIDATE) return out
   const rank = (n) => {
     if (n.locale_preferred || isFullySpecified(n.name_type)) return 0
-    return filterActive && n.locale ? 1 : 2
+    return set.has(primarySubtag(n.locale)) ? 1 : 2
   }
   const keep = new Set(
     out.map((n, i) => ({ i, r: rank(n) }))
