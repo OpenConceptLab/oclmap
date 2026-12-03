@@ -81,7 +81,9 @@ const App = props => {
     event => {
       if(event.key === 'token' && event.newValue)
         signInWait.signedInElsewhere()
-      else if(event.key === 'token' && !signInWait.isWaiting()) {
+      else if(event.key === 'token' && signInWait.keepsPage())
+        signInWait.signedOutElsewhere()
+      else if(event.key === 'token') {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         if(!localStorage?.server)

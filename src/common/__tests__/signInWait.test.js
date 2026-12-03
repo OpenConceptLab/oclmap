@@ -244,3 +244,29 @@ test('a second sign-in as someone else leaves the first person\'s requests waiti
   await settle()
   assert.deepEqual([world.sent, world.kept, world.wait.getWaitingPerson()], [['row 1 t1'], [], SAM])
 })
+
+test('signed out in another tab: the page asks at once, without renewing what was ended on purpose', async () => {
+  const world = setUp({live: {t2: SAM}, renewed: {access_token: 't2', id_token: 'i2'}})
+  world.token = undefined
+  world.wait.signedOutElsewhere()
+  assert.deepEqual([world.wait.getState().asking, world.renewals], [true, 0])
+  const row = world.send('row 1')
+  await settle()
+  assert.deepEqual(world.sent, [])
+  world.token = 't2'
+  await world.wait.signedInElsewhere()
+  assert.equal((await row).data, 'row 1')
+})
+
+test('signed out in another tab during the renewal: what was ended on purpose isn\'t brought back', async () => {
+  const world = setUp({live: {t2: SAM}})
+  let answer
+  world.renewed = new Promise(resolve => { answer = resolve })
+  world.send('row 1')
+  await settle()
+  world.token = undefined
+  world.wait.signedOutElsewhere()
+  answer({access_token: 't2', id_token: 'i2'})
+  await settle()
+  assert.deepEqual([world.kept, world.token, world.wait.getState().asking], [[], undefined, true])
+})

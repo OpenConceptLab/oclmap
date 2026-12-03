@@ -131,6 +131,12 @@ export const createSignInWait = ({getToken, getUser, readUser, renew, keepSignIn
         return post(withToken(request, getToken()))
       }
     },
+    // Another tab signed out: ask, and renew nothing.
+    signedOutElsewhere: () => {
+      turn += 1
+      begin()
+      ask()
+    },
     // Another tab signed in: it only matters while the page waits.
     signedInElsewhere: () => wait ? recover(false) : Promise.resolve(),
   }
