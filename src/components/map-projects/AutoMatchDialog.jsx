@@ -119,7 +119,7 @@ const AutoMatchDialog = ({
   })
 
   const aiUnavailable = Boolean(check.aiUnavailable)
-  useOffWhileUnavailable({open, unavailable: aiUnavailable, checked: autoRunAIAnalysis, setChecked: setAutoRunAIAnalysis})
+  const isAITurnedOff = useOffWhileUnavailable({open, unavailable: aiUnavailable, checked: autoRunAIAnalysis, setChecked: setAutoRunAIAnalysis})
 
   React.useEffect(() => {
     if (autoMatchScope === 'unmapped' && !hasUnmappedRows) {
@@ -395,7 +395,7 @@ const AutoMatchDialog = ({
               endIcon={<DoubleArrowIcon />}
               disabled={isDisabled}
               aria-describedby={targetRepoStatusId}
-              onClick={event => onSubmit(event, retrieveCandidates ? map(runnableAlgos, val => val?.id) : [], {aiUnavailable})}
+              onClick={event => onSubmit(event, retrieveCandidates ? map(runnableAlgos, val => val?.id) : [], {aiTurnedOff: isAITurnedOff()})}
             >
               {t('common.submit')}
             </Button>

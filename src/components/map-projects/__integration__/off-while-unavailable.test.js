@@ -9,15 +9,17 @@ afterEach(cleanup)
 
 const renderBox = (initial, props) => renderHook(({open, unavailable}) => {
   const [checked, setChecked] = React.useState(initial)
-  useOffWhileUnavailable({open, unavailable, checked, setChecked})
-  return {checked, setChecked}
+  const isTurnedOff = useOffWhileUnavailable({open, unavailable, checked, setChecked})
+  return {checked, setChecked, isTurnedOff}
 }, {initialProps: props})
 
 test('a ticked box goes off while unavailable, and comes back once available', () => {
   const { result, rerender } = renderBox(true, {open: true, unavailable: false})
   assert.equal(result.current.checked, true)
+  assert.equal(result.current.isTurnedOff(), false)
   rerender({open: true, unavailable: true})
   assert.equal(result.current.checked, false)
+  assert.equal(result.current.isTurnedOff(), true)
   // closed and opened again, and available since
   rerender({open: false, unavailable: true})
   rerender({open: false, unavailable: false})
@@ -34,6 +36,7 @@ test('a box ticked while unavailable goes off again', () => {
 
 test('a box the user left off stays off', () => {
   const { result, rerender } = renderBox(false, {open: true, unavailable: true})
+  assert.equal(result.current.isTurnedOff(), false)
   rerender({open: true, unavailable: false})
   assert.equal(result.current.checked, false)
 })
