@@ -305,7 +305,7 @@
     "preview_splash_sign_in_cta": "Iniciar sesión y empezar a mapear",
     "preview_splash_register_cta": "Crear una cuenta gratuita",
     "preview_quota_chip": "{{limit}} filas por proyecto",
-    "preview_quota_tooltip_title": "Tu vista previa del Mapper (asignación única)",
+    "preview_quota_tooltip_title": "Uso del Mapper",
     "preview_quota_projects": "Proyectos",
     "preview_quota_rows": "Filas por proyecto",
     "preview_quota_rows_cap": "primeras {{limit}} filas de cada proyecto",

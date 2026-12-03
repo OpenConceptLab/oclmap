@@ -210,7 +210,8 @@ const MapProject = () => {
   // (OpenConceptLab/ocl_online#654). A saved project goes by the owner it has.
   const projectOwnerURL = project?.owner_url || (params.projectId ? `/${params.ownerType}/${params.owner}/` : owner)
   const ownerAccess = useOwnerAccess(projectOwnerURL, mapperQuotaCacheVersion)
-  const user = withOwnerAccess(signedInUser, ownerAccess)
+  const user = withOwnerAccess(signedInUser, ownerAccess, Boolean(params.projectId))
+  const isOwnerPending = ownerAccess === undefined
   const projectOwners = useProjectOwners()
   const [description, setDescription] = React.useState('')
   const [file, setFile] = React.useState(false)
@@ -6553,7 +6554,9 @@ const MapProject = () => {
       canSetAIOutputLocale={canSetAIOutputLocale}
       canScispacy={canScispacy}
       projectOwners={projectOwners}
-      canUseOrgProjects={mapperPreview.hasOrgProjects || ownerAccess === undefined}
+      // only creating one needs the permission
+      canUseOrgProjects={Boolean(project?.id) || mapperPreview.hasOrgProjects || isOwnerPending}
+      isOwnerPending={isOwnerPending}
       canUseCustomAlgorithms={mapperPreview.hasCustomAlgorithms}
       scispacyEnabled={scispacyEnabled}
       setAIAssistantColumns={setAIAssistantColumns}
@@ -6630,7 +6633,7 @@ const MapProject = () => {
         })()
       }
       {
-        (loadingProject || (params.projectId && ownerAccess === undefined)) &&
+        (loadingProject || (params.projectId && isOwnerPending)) &&
           <LoaderDialog open message={t('map_project.loading_project')}/>
       }
       <Split

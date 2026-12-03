@@ -24,12 +24,26 @@ test('asks about an organization\'s content, never a person\'s', () => {
 test('the person has what the API says on that content, and stays themselves', () => {
   const user = {username: 'someone', url: '/users/someone/', auth_groups: ['a'], capabilities: [{name: 'x', limit: 1}], permissions: ['p']}
   const access = toOwnerAccess({capabilities: [{name: 'x', limit: 15}], permissions: ['p', 'q'], other: 1})
-  assert.deepEqual(withOwnerAccess(user, access), {
+  assert.deepEqual(withOwnerAccess(user, access, true), {
     ...user, capabilities: [{name: 'x', limit: 15}], permissions: ['p', 'q'], ownerAccess: access
   })
   for(const none of [null, undefined])
-    assert.equal(withOwnerAccess(user, none), user)
-  assert.equal(withOwnerAccess(null, access), null)
+    assert.equal(withOwnerAccess(user, none, true), user)
+  assert.equal(withOwnerAccess(null, access, true), null)
+})
+
+test('until the project is saved, what its requests use is the person\'s own', () => {
+  const own = [{name: 'mapper.match_operations', limit: 100}, {name: 'ai_assistant.calls', limit: 5}, {name: 'mapper.rows_per_project', limit: 25}]
+  const owners = [{name: 'mapper.match_operations', limit: 1250}, {name: 'mapper.rows_per_project', limit: 2000}]
+  const access = {capabilities: owners, permissions: []}
+  const limits = user => Object.fromEntries(user.capabilities.map(({ name, limit }) => [name, limit]))
+  assert.deepEqual(limits(withOwnerAccess({capabilities: own}, access, false)), {
+    'mapper.rows_per_project': 2000, 'mapper.match_operations': 100, 'ai_assistant.calls': 5
+  })
+  assert.deepEqual(limits(withOwnerAccess({}, access, false)), {'mapper.rows_per_project': 2000})
+  assert.deepEqual(limits(withOwnerAccess({capabilities: own}, access, true)), {
+    'mapper.rows_per_project': 2000, 'mapper.match_operations': 1250
+  })
 })
 
 test('only a whole answer counts', () => {

@@ -23,11 +23,22 @@ export const getOwnerAccessRequest = ({baseURL, token, owner}) =>
 export const toOwnerAccess = data =>
   Array.isArray(data?.capabilities) && Array.isArray(data?.permissions) ? data : null
 
+// What a request uses counts as the person's own until the project is saved:
+// before that, no request can name it.
+const COUNTED_BY_REQUEST = ['mapper.match_operations', 'ai_assistant.calls']
+const getCounted = capabilities => (capabilities || []).filter(({ name }) => COUNTED_BY_REQUEST.includes(name))
+const getUncounted = capabilities => capabilities.filter(({ name }) => !COUNTED_BY_REQUEST.includes(name))
+
 // The person as they are on that content. `ownerAccess` is the API's whole
 // answer, for the checkpoints (autoMatchCheck.js).
-export const withOwnerAccess = (user, ownerAccess) => user && ownerAccess ?
-  {...user, capabilities: ownerAccess.capabilities, permissions: ownerAccess.permissions, ownerAccess} :
-  user
+export const withOwnerAccess = (user, ownerAccess, isSaved) => user && ownerAccess ? {
+  ...user,
+  capabilities: isSaved ?
+    ownerAccess.capabilities :
+    [...getUncounted(ownerAccess.capabilities), ...getCounted(user.capabilities)],
+  permissions: ownerAccess.permissions,
+  ownerAccess
+} : user
 
 export const getProjectOwnersRequest = ({baseURL, token, lang}) =>
   toRequest(baseURL, token, '/mapper.projects/owners/', {lang})

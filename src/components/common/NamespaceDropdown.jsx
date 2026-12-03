@@ -19,13 +19,15 @@ import OrgIcon from '../orgs/OrgIcon';
 import { LockMark } from './NoticeLock'
 
 
-// An owner that can't be chosen is listed, locked, with why on hover or tap.
-// MUI turns a disabled option's pointer events off, which would stop the
-// tooltip, so they're back on here and the option takes no click.
-const OwnerOption = ({ option, selected, onClick, sx, ...rest }) => {
+// An owner that can't be chosen is listed, locked, with why on hover, on tap and
+// when the arrow keys reach it (`isReached`: the focus stays in the field). MUI
+// turns a disabled option's pointer events off, which would stop the tooltip, so
+// they're back on here and the option takes no click.
+const OwnerOption = ({ option, selected, isReached, onClick, sx, ...rest }) => {
   const { unavailable } = option
   const { reason, link } = unavailable || {}
   const isNarrow = useMediaQuery(theme => theme.breakpoints.down('md'))
+  const [isPointedAt, setIsPointedAt] = React.useState(false)
   const item = (
     <ListItem
       id={option.id}
@@ -48,6 +50,9 @@ const OwnerOption = ({ option, selected, onClick, sx, ...rest }) => {
   return reason ? (
     <Tooltip
       describeChild
+      open={isPointedAt || isReached}
+      onOpen={() => setIsPointedAt(true)}
+      onClose={() => setIsPointedAt(false)}
       placement={isNarrow ? 'top-start' : 'right'}
       enterTouchDelay={0}
       leaveTouchDelay={6000}
@@ -76,6 +81,7 @@ const NamespaceDropdown = ({onChange, label, id, owner, backgroundColor, asOwner
   const { t } = useTranslation()
   const user = getCurrentUser()
   const [ownerOptions, setOwnerOptions] = React.useState([])
+  const [reachedURL, setReachedURL] = React.useState(null)
   const prepareOwnerOptions = () => {
       const global = {url: '/', id: t('url_registry.global_registry'), type: '', name: t('url_registry.global_registry'), icon: <GlobalIcon />, group: '' }
     let options = [
@@ -111,10 +117,11 @@ const NamespaceDropdown = ({onChange, label, id, owner, backgroundColor, asOwner
       options={ownerOptions}
       getOptionDisabled={option => Boolean(option.unavailable)}
       disabledItemsFocusable
+      onHighlightChange={(event, option, reason) => setReachedURL(reason === 'keyboard' && option ? option.url : null)}
       value={selectedOption}
       groupBy={option => option.group}
       getOptionLabel={option => option.id || ''}
-      renderOption={(props, option, { selected }) => <OwnerOption key={option.id} option={option} dense={size === 'small'} {...props} selected={selected} />}
+      renderOption={(props, option, { selected }) => <OwnerOption key={option.id} option={option} dense={size === 'small'} {...props} selected={selected} isReached={Boolean(option.url) && option.url === reachedURL} />}
       onChange={onChange}
       renderInput={
         params => {
