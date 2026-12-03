@@ -290,10 +290,12 @@ const MapProject = () => {
   // The limit the current run's AI step met, if any. Each run has its own: an
   // allowance can renew or be raised while the project is open.
   const aiLimitRef = React.useRef(createAILimit());
-  // What a limit left of the AI's work, in a strip until it's closed: a run's
-  // rows above the rows ({notice, details}), and each row asked for from its
-  // panel there ({rowIndex: notice}).
+  // What a limit left of the AI's work, in a strip until it's closed: above the
+  // rows, a run's rows and the row last asked for from the table
+  // ({notice, details}), and each row asked for from its panel there
+  // ({rowIndex: notice}).
   const [aiRunNotice, setAIRunNotice] = React.useState(null)
+  const [aiTableNotice, setAITableNotice] = React.useState(null)
   const [aiRowNotices, setAIRowNotices] = React.useState({})
   const closeAIRowNotice = index => setAIRowNotices(prev => omit(prev, index))
   // Consecutive rows whose AI step failed for a reason other than quota. Reset
@@ -2079,7 +2081,7 @@ const MapProject = () => {
     const observer = new ResizeObserver(update)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [projectNotice, aiRunNotice])
+  }, [projectNotice, aiRunNotice, aiTableNotice])
 
   // ── Waiting out a busy server (ocl_issues#2849) ───────────────────────────
   // The gate for a request's server, shared by every request this tab sends it.
@@ -2582,6 +2584,7 @@ const MapProject = () => {
     runPreviewLimitShownRef.current = false;
     aiLimitRef.current = createAILimit();
     setAIRunNotice(null)
+    setAITableNotice(null)
     setAIRowNotices({})
     const selectedRowIndexes = getSelectedRowIndexes(rows)
     const isAutoMatchUnmappedOnly = autoMatchScope === 'unmapped'
@@ -3005,6 +3008,13 @@ const MapProject = () => {
       const result = await untilCancelled(fetchRecommendation(_rows[index], resolvedPromptTemplate, true), isStopped);
       if(outcomes && result.settled && isNumber(result.value))
         outcomes[_rows[index].__index] = result.value
+    }
+    const isOver = isStopped() || shouldStopAIStep({failuresInARow: aiFailuresInARowRef.current})
+    const rowToAskAgain = isOver ? null : aiLimitRef.current.getRowToAskAgain()
+    if(rowToAskAgain !== null) {
+      const result = await untilCancelled(fetchRecommendation(find(_rows, {__index: rowToAskAgain}), resolvedPromptTemplate, true), isStopped);
+      if(outcomes && result.settled && isNumber(result.value))
+        outcomes[rowToAskAgain] = result.value
     }
     if(!isCurrent())
       return
@@ -4293,7 +4303,7 @@ const MapProject = () => {
     if(inPanel)
       setAIRowNotices(prev => ({...prev, [rowIndexes[0]]: strip}))
     else
-      setAIRunNotice({notice: strip, details: t('map_project.ai_rows_without_result_details', {
+      (title ? setAIRunNotice : setAITableNotice)({notice: strip, details: t('map_project.ai_rows_without_result_details', {
         rows: formatRowNumbers(rowIndexes, {maxRanges: Infinity}),
         scope: t(approved ? 'map_project.auto_match_scope_selected' : 'map_project.auto_match_scope_unmapped_proposed'),
       })})
@@ -6339,6 +6349,7 @@ const MapProject = () => {
       if(!isBulk) {
         GAService.recordActionEvent('MapProject', 'ai_assistant_run', undefined, { mode: 'single' })
         closeAIRowNotice(__index)
+        setAITableNotice(null)
       }
       markRecommend(0)
       let rowData = prepareRow(__row, true, true)
@@ -6453,6 +6464,8 @@ const MapProject = () => {
         markRecommend(1)
         if(!isSuperseded())
           aiFailuresInARowRef.current = 0
+        if(isBulk && !isSuperseded())
+          aiLimitRef.current.answer(__index)
         // The chip follows the usage the reply reports, also during a run; the
         // project keeps the reply without it (OpenConceptLab/ocl_online#641).
         usageKept = keepAIAssistantUsageFromReply(response.data, invokeUsername, invokeProjectId)
@@ -6795,12 +6808,13 @@ const MapProject = () => {
           </div>
         </Paper>
         {
-          (projectNotice || aiRunNotice) && !isConfigFormInline &&
+          (projectNotice || aiRunNotice || aiTableNotice) && !isConfigFormInline &&
             // As wide as what's visible, not as the rows, which scroll sideways on
             // a narrow screen
             <div ref={projectNoticeRef} className='col-xs-12 padding-0' style={{position: 'sticky', left: 0, zIndex: 1}}>
               {projectNotice && <LimitNotice size='strip' notice={projectNotice.notice} detail={projectNotice.detail} onDismiss={() => setProjectNotice(null)} />}
               {aiRunNotice && <LimitNotice size='strip' notice={aiRunNotice.notice} details={aiRunNotice.details} onDismiss={() => setAIRunNotice(null)} />}
+              {aiTableNotice && <LimitNotice size='strip' notice={aiTableNotice.notice} details={aiTableNotice.details} onDismiss={() => setAITableNotice(null)} />}
             </div>
         }
         {

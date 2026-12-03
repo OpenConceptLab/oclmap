@@ -38,3 +38,27 @@ test('each run starts with no limit met, so one that was raised since is asked a
   createAILimit().refuse(refusal('account', 30), 0)
   assert.equal(createAILimit().isStopped(), false)
 })
+
+test('a row that goes through after the last refusal has that row asked for again, for the current count', () => {
+  const limit = createAILimit()
+  limit.answer(0)
+  assert.equal(limit.getRowToAskAgain(), null)
+  limit.refuse(refusal('request', 10), 1)
+  assert.equal(limit.getRowToAskAgain(), null)
+  limit.answer(2)
+  assert.equal(limit.getRowToAskAgain(), 1)
+
+  limit.refuse(refusal('request', 18), 1)
+  assert.equal(limit.getRowToAskAgain(), null)
+  assert.equal(limit.getRefusal().used, 18)
+  assert.deepEqual(limit.getRows(), [1])
+})
+
+test('when the row asked for again goes through, and no other was left, there\'s nothing to tell', () => {
+  const limit = createAILimit()
+  limit.refuse(refusal('request', 10), 1)
+  limit.answer(2)
+  limit.answer(1)
+  assert.deepEqual(limit.getRows(), [])
+  assert.equal(limit.getRefusal(), null)
+})
