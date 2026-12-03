@@ -8,8 +8,8 @@ const refusal = (status, data = {}) => Object.assign(new Error(`${status}`), {re
 const settle = async () => { for(let i = 0; i < 20; i++) await Promise.resolve() }
 
 // A page signed in as Sam with token t1, and an API that knows who each live token belongs to.
-const setUp = ({live = {}, renewed = null, hasWork = true} = {}) => {
-  const world = {token: 't1', live, renewed, hasWork, sent: [], reads: [], renewals: 0, kept: [], others: []}
+const setUp = ({live = {}, renewed = null, hasWork = true, storageFull = false} = {}) => {
+  const world = {token: 't1', live, renewed, hasWork, storageFull, sent: [], reads: [], renewals: 0, kept: [], others: []}
   world.wait = createSignInWait({
     getToken: () => world.token,
     getUser: () => SAM,
@@ -24,7 +24,13 @@ const setUp = ({live = {}, renewed = null, hasWork = true} = {}) => {
     },
     renew: async () => { world.renewals += 1; return world.renewed },
     keepOtherSession: tokens => world.others.push(tokens.id_token),
-    keepSignIn: (tokens, user) => { world.kept.push(user.uuid); if(tokens) world.token = tokens.access_token },
+    keepSignIn: (tokens, user) => {
+      if(world.storageFull)
+        throw new Error('QuotaExceededError')
+      world.kept.push(user.uuid)
+      if(tokens)
+        world.token = tokens.access_token
+    },
   })
   world.letPageGo = world.wait.keepPageWhile(() => world.hasWork)
   // What the API and the OCL AI Assistant do: a dead token is refused before any work.
@@ -413,6 +419,17 @@ test('someone else who signs in just as the page goes on: nothing goes as them',
   unsubscribe()
   await settle()
   assert.deepEqual([world.worked, world.wait.getState().otherPerson], [[], 'alex'])
+  world.token = 't2'
+  await world.wait.signedInElsewhere()
+  assert.equal((await row).data, 'row 1')
+})
+
+test('a sign-in the browser can\'t store asks again, rather than leaving the page to wait for good', async () => {
+  const world = setUp({live: {t2: SAM}, renewed: {access_token: 't2', id_token: 'i2'}, storageFull: true})
+  const row = world.send('row 1')
+  await settle()
+  assert.deepEqual([world.worked, world.wait.getState().asking], [[], true])
+  world.storageFull = false
   world.token = 't2'
   await world.wait.signedInElsewhere()
   assert.equal((await row).data, 'row 1')

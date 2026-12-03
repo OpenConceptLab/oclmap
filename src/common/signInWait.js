@@ -87,7 +87,12 @@ export const createSignInWait = ({getToken, getUser, readUser, renew, keepOtherS
         keepOtherSession(tokens)
       return ask(user)
     }
-    keepSignIn(tokens, user)
+    try {
+      keepSignIn(tokens, user)
+    } catch {
+      // The browser couldn't store it.
+      return ask()
+    }
     return goOn(tokens?.access_token || token)
   }
 
