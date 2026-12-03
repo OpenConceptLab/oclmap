@@ -675,15 +675,22 @@ const exchangeSilentCode = body => APIService.users().appendToUrl('oidc/code-exc
 
 // Several requests can be turned down at once; the first one decides, so later ones can't undo its sign-out.
 let signingOut = null
-// staysInstead: asked once nothing is left to wait for; true when the page must stay after all.
-export const logoutUser = (redirectToLogin, forced, staysInstead = () => false) => {
+// staysInstead is an automatic sign-out's: called last, it returns true when the page must stay after all. One the
+// person asked for has none, and goes ahead even if an automatic one is under way.
+let askedSignOut = null
+export const logoutUser = (redirectToLogin, forced, staysInstead) => {
+  if(!staysInstead)
+    askedSignOut = () => signOutUser(redirectToLogin, forced)
   signingOut = signingOut || ensureIdToken(exchangeSilentCode).then(() => {
+    if(askedSignOut)
+      return askedSignOut()
     if(!staysInstead())
       return signOutUser(redirectToLogin, forced)
     signingOut = null
     return undefined
   }).catch(error => {
     signingOut = null
+    askedSignOut = null
     throw error
   })
   return signingOut

@@ -11,7 +11,7 @@ import { allowPersonSwitch, takePersonSwitch } from '../../common/ssoSession'
 import { navigate } from '../../common/history'
 
 export const SIGNED_IN_PATH = '/signed-in'
-const SIGN_IN_TAB = 'ocl-sign-in'
+export const SIGN_IN_TAB = 'ocl-sign-in'
 const HIDDEN_TITLE = 'OCL Mapper'
 
 // Where the tab that signs the person in ends up: its work is done. If the
