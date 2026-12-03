@@ -780,6 +780,12 @@ const MapProject = () => {
   const SCISPACY_API_URL = window.SCISPACY_LOINC_API_URL || process.env.SCISPACY_LOINC_API_URL
   const OCL_ONLINE_API_URL = window.OCL_ONLINE_API_URL || process.env.OCL_ONLINE_API_URL
   const inAIAssistantGroup = Boolean(hasCapability(user, 'users.mapper_ai_assistant') && AI_ASSISTANT_API_URL)
+  // What the checkpoints in autoMatchCheck.js get about the OCL AI Assistant
+  const aiAssistant = {
+    usage: getMapperPreview({projectId: params.projectId}).aiAssistantUsage,
+    projectId: params.projectId,
+    apiURL: getAPIURL(),
+  }
   const isCoreUser = hasAuthGroup(user, 'core_user')
   // Batch size and concurrent requests per algorithm the user can set
   // (ocl_online#274, ocl_issues#2849, ocl_online#517)
@@ -3344,7 +3350,7 @@ const MapProject = () => {
         applied: autoMatchAIDefaultAppliedRef.current,
         logsLoaded: projectLogsLoaderRef.current.isLoaded(),
         projectLogs: projectLogsRef.current,
-        aiOnByDefault: aiOnByDefault(),
+        aiOnByDefault: aiOnByDefault({aiAssistant}),
       })
       autoMatchAIDefaultAppliedRef.current = applied
       setAutoRunAIAnalysis(runAI)
@@ -7025,6 +7031,7 @@ const MapProject = () => {
               onRetryTargetReads: retryTargetReads,
               retryTargetReadsWaiting: targetReadsRetryAt > 0,
               inAIAssistantGroup,
+              aiAssistant,
               algosSelected,
               runnableAlgos,
               retrieveCandidates: autoRetrieveCandidates,

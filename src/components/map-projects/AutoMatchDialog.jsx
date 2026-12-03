@@ -61,6 +61,7 @@ const AutoMatchDialog = ({
   retryTargetReadsWaiting,
   onSubmit,
   inAIAssistantGroup,
+  aiAssistant,
   algosSelected,
   runnableAlgos,
   retrieveCandidates: retrieveCandidatesChecked,
@@ -111,7 +112,7 @@ const AutoMatchDialog = ({
   const matchAlgorithmCount = retrieveCandidates ? runnableAlgos.filter(algo => matchAlgorithmIdSet.has(algo.id)).length : 0
   const check = useAutoMatchCheck({
     open, autoMatchScope, rowsToMatchCount, totalRows, retrieveCandidates, matchAlgorithmCount,
-    runAI, isAIOnly, aiRowsToAnalyse, inAIAssistantGroup
+    runAI, isAIOnly, aiRowsToAnalyse, inAIAssistantGroup, aiAssistant
   })
 
   React.useEffect(() => {
