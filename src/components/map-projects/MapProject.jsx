@@ -853,7 +853,6 @@ const MapProject = () => {
   // canBridge comes from the BridgeMatch component, which only mounts once it has a
   // bridge repo. Before any bridge algo is selected (new project) fall back to the
   // one the API offers, otherwise the option can never be enabled to select it.
-  // A saved bridge this user isn't offered doesn't mount it, so it doesn't run.
   const bridgeProbeAlgo = getBridgeToLoad(bridgeAlgo, apiAlgos)
   React.useEffect(() => {
     if (!OCL_ONLINE_API_URL) return;

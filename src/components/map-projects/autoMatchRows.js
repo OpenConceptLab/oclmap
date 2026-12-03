@@ -58,10 +58,9 @@ export const canRunAlgorithm = (algo, { canBridge = false, canScispacy = false }
 // The bridge to load: the project's own, if this user is still offered it, or,
 // in a project without one, the first they could add.
 export const getBridgeToLoad = (projectBridge, offeredAlgos) => {
-  const offered = offeredAlgos || []
-  return projectBridge
-    ? offered.some(algo => algo?.id === projectBridge.id) ? projectBridge : undefined
-    : offered.find(algo => ['ocl-bridge', 'ocl-ciel-bridge'].includes(algo?.type))
+  if(projectBridge)
+    return offeredAlgos?.some(algo => algo?.id === projectBridge.id) ? projectBridge : undefined
+  return offeredAlgos?.find(algo => ['ocl-bridge', 'ocl-ciel-bridge'].includes(algo?.type))
 }
 
 // The rows a run includes: the first maxRows of them, or all of them when
