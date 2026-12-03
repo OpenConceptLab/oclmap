@@ -6561,12 +6561,20 @@ const MapProject = () => {
   )
 
 
+  const copyBlockPendingRef = React.useRef(false)
   const onCopyClick = event => {
     event.preventDefault()
     event.stopPropagation()
     const blockReason = getNewProjectBlockReason()
     if(blockReason) {
-      fetchNewProjectNotice(blockReason, i18n.language).then(notice => setPreviewLimit({errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason], notice}))
+      // one at a time: a later answer would reopen a dialog already closed
+      if(copyBlockPendingRef.current)
+        return
+      copyBlockPendingRef.current = true
+      fetchNewProjectNotice(blockReason, i18n.language).then(notice => {
+        copyBlockPendingRef.current = false
+        setPreviewLimit({errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason], notice})
+      })
       return
     }
     if(project?.url) {

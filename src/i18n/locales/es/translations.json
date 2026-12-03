@@ -617,7 +617,7 @@
         "tbv3_match": "La búsqueda seguirá funcionando, pero $match con la búsqueda semántica de OCL está en pausa."
       },
       "projects": {
-        "default": "Sus proyectos existentes se quedan como están."
+        "default": "No puede empezar otro proyecto de mapeo."
       },
       "rows": {
         "default": "Las filas que superan su límite permanecen en el proyecto pero no se emparejan.",
