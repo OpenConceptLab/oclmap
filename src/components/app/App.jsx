@@ -3,7 +3,7 @@ import React from 'react';
 import { Route, Switch, withRouter } from 'react-router-dom';
 import {
   isLoggedIn, refreshCurrentUserCache, getLoginURL, isOtherOCLClientURL, isRedirectingToLoginViaReferrer,
-  getEnv
+  getEnv, signInWait
 } from '../../common/utils';
 import GAService from '../../services/GAService';
 import { silentSignIn, isSSOSessionEnabled, settleForcedSignOut } from '../../common/ssoSession';
@@ -18,6 +18,7 @@ import CheckAuth from './CheckAuth'
 import Footer from './Footer';
 import DocumentTitle from "./DocumentTitle"
 import SigninRedirect from './SigninRedirect'
+import SignInAgainDialog, { SignedIn, SIGNED_IN_PATH } from './SignInAgainDialog'
 import './App.scss';
 import { hotjar } from 'react-hotjar';
 import APIService from '../../services/APIService'
@@ -37,7 +38,8 @@ const AuthenticationRequiredRoute = ({component: Component, ...rest}) => {
       {...rest}
       render={
         props =>
-        isLoggedIn() ?
+        // A page with work to lose stays while it waits for a sign-in.
+        (isLoggedIn() || signInWait.keepsPage()) ?
           <Component {...props} /> :
           isRedirectingToLoginViaReferrer(props.location) ?
           <CheckAuth /> :
@@ -77,7 +79,9 @@ const App = props => {
   const addLogoutListenerForAllTabs = () => window.addEventListener(
     "storage",
     event => {
-      if(event.key === 'token' && !event.newValue) {
+      if(event.key === 'token' && event.newValue)
+        signInWait.signedInElsewhere()
+      else if(event.key === 'token' && !signInWait.isWaiting()) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         if(!localStorage?.server)
@@ -102,9 +106,9 @@ const App = props => {
   }
 
   const trySilentSignIn = () => {
-    if(silentCheckRunning.current || isLoggedIn() || !isSSOSessionEnabled())
+    if(silentCheckRunning.current || isLoggedIn() || !isSSOSessionEnabled() || signInWait.keepsPage())
       return
-    if(/^\/(oidc\/login|signin|signup)(\/|$)/i.test(window.location.pathname))
+    if(/^\/(oidc\/login|signin|signup|signed-in)(\/|$)/i.test(window.location.pathname))
       return
     silentCheckRunning.current = true
     silentSignIn(body => APIService.users().appendToUrl('oidc/code-exchange/').post(body).then(res => res.data)).then(tokens => {
@@ -164,6 +168,7 @@ const App = props => {
                 <Switch>
                   <Route exact path="/signin" component={SigninRedirect} />
                   <Route exact path="/oidc/login" component={OIDLoginCallback} />
+                  <Route exact path={SIGNED_IN_PATH} component={SignedIn} />
                   <AuthenticationRequiredRoute exact path='/' component={MapProjectsRedirect} />
                   <AuthenticationRequiredRoute exact path='/map-projects' component={MapProjectsRedirect} />
                   <AuthenticationRequiredRoute exact path='/map-projects/new' component={MapProjectRoute} />
@@ -185,6 +190,7 @@ const App = props => {
         </ErrorBoundary>
         <Footer {...props} />
       </Header>
+      <SignInAgainDialog />
     </div>
   );
 }
