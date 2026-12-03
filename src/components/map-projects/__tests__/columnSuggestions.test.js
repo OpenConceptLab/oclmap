@@ -44,7 +44,7 @@ test('suggestColumnLabels: clinical headers suggest Name (OpenConceptLab/ocl_onl
 test('suggestColumnLabels: a clinical word that only describes another one suggests nothing', () => {
   const headers = [
     'Diagnosis Date', 'Drug Dose', 'Procedure Code', 'Medication Route', 'Drug class', 'Conditional',
-    'Year of diagnosis', 'Age at Diagnosis', 'Reason for procedure', 'Number of drugs'
+    'Year of diagnosis', 'Age at Diagnosis', 'Reason for procedure', 'Number of drugs', 'Code/ID - Diagnosis'
   ]
   headers.forEach(header => assert.deepEqual(suggestColumnLabels([header], BASE), [null], header))
   assert.deepEqual(suggestColumnLabels(['Description of diagnosis'], BASE), ['Name'])

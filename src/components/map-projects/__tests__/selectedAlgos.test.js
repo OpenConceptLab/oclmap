@@ -95,6 +95,7 @@ test('getAlgosForRelease: without a default (chosen, removed, saved or copied), 
 
 test('getAlgosForRelease: a list that already has an algorithm is kept, whatever the default', () => {
   const chosen = [search]
+  assert.equal(getAlgosForRelease(chosen, SEMANTIC_RELEASE), chosen)
   assert.equal(getAlgosForRelease(chosen, SEMANTIC_RELEASE, {defaultAlgo: semantic}), chosen)
   const selected = [semantic]
   assert.equal(getAlgosForRelease(selected, SEMANTIC_RELEASE, {defaultAlgo: {...semantic, __key: 'd'}}), selected)

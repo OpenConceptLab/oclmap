@@ -16,9 +16,9 @@
 
 const CODE_TOKENS = ['code', 'codes', 'id', 'ids', 'uuid', 'identifier']
 
-// These say what the row is only as the header's last word, and not after "of",
-// "at" or "for": "Primary diagnosis" holds names, "Diagnosis code" and "Age at
-// diagnosis" don't (OpenConceptLab/ocl_online#841).
+// These say what the row is only as the header's last word, and not beside "of",
+// "at", "for" or a code word: "Primary diagnosis" holds names, "Diagnosis code"
+// and "Age at diagnosis" don't (OpenConceptLab/ocl_online#841).
 const CLINICAL_TOKENS = [
   'diagnosis', 'diagnoses', 'condition', 'conditions', 'procedure', 'procedures',
   'drug', 'drugs', 'medication', 'medications'
@@ -33,7 +33,7 @@ const SUGGESTION_RULES = [
 const tokenize = header => String(header || '').toLowerCase().split(/[\s_-]+/).filter(Boolean)
 
 const dropDescribingWords = tokens => {
-  const namesRow = !tokens.some(token => ['of', 'at', 'for'].includes(token))
+  const namesRow = !tokens.join('/').split('/').some(word => ['of', 'at', 'for', ...CODE_TOKENS].includes(word))
   return tokens.filter((token, idx) => !CLINICAL_TOKENS.includes(token) || (namesRow && idx === tokens.length - 1))
 }
 
