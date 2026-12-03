@@ -20,9 +20,3 @@ export const createAILimit = () => {
     getRows: () => [...rows].sort((a, b) => a - b),
   }
 }
-
-// A notice for the end of a run waits for the one that's open, so neither
-// takes the other's place unread.
-export const openAfter = (open, next) => open ? {...open, next: openAfter(open.next, next)} : next
-
-export const getNextAfter = open => open?.next || null

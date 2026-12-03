@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 
 const {
   READ_ONLY_ERROR_CODE, getNotice, getNoticeDetail, getNoticeIcon, getNoticeTone, getNotices,
-  getResourceNoticeEffect, getResourceNoticesRequest, isReadOnlyRefusal, locksEditing, normalizeNotice, orderActions, safeURL, supersedesRefusal, toLimitRefusal,
+  fitsStrip, getResourceNoticeEffect, getResourceNoticesRequest, isReadOnlyRefusal, locksEditing, normalizeNotice, orderActions, safeURL, supersedesRefusal, toLimitRefusal,
   watchReturns,
 } = await import('../limitNotice.js')
 
@@ -264,4 +264,12 @@ test('a page shown in a window that is not focused yet waits for the focus: that
   assert.equal(returns, 0)
   page.returnToWindow()
   assert.equal(returns, 1)
+})
+
+test('a notice fits a strip when it has a statement, a line and the way out, and nothing more', () => {
+  const brief = normalizeNotice({kind: 'quota', tone: 'warning', title: 'Example title', reset: 'Example line', managed_by: 'Example admins', actions: [{label: 'Example', url: 'https://example.org'}]})
+  assert.equal(fitsStrip(brief), true)
+  for(const more of [{meter: {label: '1 of 2'}}, {restricted: 'Example'}, {still_works: 'Example'}])
+    assert.equal(fitsStrip({...brief, ...more}), false)
+  assert.equal(fitsStrip(null), false)
 })

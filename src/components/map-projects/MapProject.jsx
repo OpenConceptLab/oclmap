@@ -117,11 +117,11 @@ import LimitNotice from '../common/LimitNotice.jsx'
 import { EditLockContext, LockMark, LockTooltip } from '../common/NoticeLock'
 import useResourceNotice from '../common/useResourceNotice'
 import { createReadOnlyLock } from './readOnlyLock'
-import { toLimitRefusal } from '../common/limitNotice.js'
+import { fitsStrip, toLimitRefusal } from '../common/limitNotice.js'
 import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
 import { getPreviewLimitError, isAIPreviewLimitError, isPreviewLimitError } from './previewLimits'
-import { createAILimit, getNextAfter, openAfter } from './aiLimit'
+import { createAILimit } from './aiLimit'
 import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
 import { getAIAssistantChoices, getModelUsed, getPromptTemplateKey, createLatestRequestGate } from './aiVisibility'
 import { DEFAULT_ENCODER_MODEL } from './rerankerModels'
@@ -290,6 +290,11 @@ const MapProject = () => {
   // The limit the current run's AI step met, if any. Each run has its own: an
   // allowance can renew or be raised while the project is open.
   const aiLimitRef = React.useRef(createAILimit());
+  // What a limit left of the AI's work, in a strip until it's closed: a run's
+  // rows above the rows ({notice, details}), and the row asked for from its
+  // panel there ({notice, rowIndex}).
+  const [aiRunNotice, setAIRunNotice] = React.useState(null)
+  const [aiRowNotice, setAIRowNotice] = React.useState(null)
   // Consecutive rows whose AI step failed for a reason other than quota. Reset
   // at the start of each run's AI step (see shouldStopAIStep).
   const aiFailuresInARowRef = React.useRef(0);
@@ -2059,7 +2064,7 @@ const MapProject = () => {
     readOnlyLockRef.current.applyAnswer(resourceNotice)
   }, [resourceNotice])
 
-  // The strip's height, taken off the table's so the page doesn't scroll.
+  // The strips' height, taken off the table's so the page doesn't scroll.
   const projectNoticeRef = React.useRef(null)
   const [projectNoticeHeight, setProjectNoticeHeight] = React.useState(0)
   React.useLayoutEffect(() => {
@@ -2073,7 +2078,7 @@ const MapProject = () => {
     const observer = new ResizeObserver(update)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [projectNotice])
+  }, [projectNotice, aiRunNotice])
 
   // ── Waiting out a busy server (ocl_issues#2849) ───────────────────────────
   // The gate for a request's server, shared by every request this tab sends it.
@@ -2575,6 +2580,8 @@ const MapProject = () => {
     rerankQuotaStopRef.current = null;
     runPreviewLimitShownRef.current = false;
     aiLimitRef.current = createAILimit();
+    setAIRunNotice(null)
+    setAIRowNotice(null)
     const selectedRowIndexes = getSelectedRowIndexes(rows)
     const isAutoMatchUnmappedOnly = autoMatchScope === 'unmapped'
     const isAutoMatchAllIncludingApproved = autoMatchScope === 'allIncludingApproved'
@@ -2907,16 +2914,9 @@ const MapProject = () => {
             ...details, ...(rateLimited ? {time: formatClockTime(throttle.retryAt)} : {}),
           }))
         }
-        const aiLimit = aiLimitRef.current
-        if(!isRunStopped() && aiLimit.getRefusal()) {
-          const rows = formatRowNumbers(aiLimit.getRows())
-          const refusal = {...toLimitRefusal(aiLimit.getRefusal()), phase: 'ai'}
-          // Its notice also names the rows. A dialog without one can't.
-          if(refusal.notice)
-            refusal.affected = {label: t('map_project.ai_rows_without_result_label'), text: t('map_project.ai_rows_without_result', {rows})}
-          else
-            endOfRunNotices.push(t('map_project.auto_match_rows_without_ai', {count: aiLimit.getRows().length, rows}))
-          setPreviewLimit(open => openAfter(open, refusal))
+        if(!isRunStopped() && aiLimitRef.current.getRefusal()) {
+          const aiRows = aiLimitRef.current.getRows()
+          showAILimit(aiLimitRef.current.getRefusal(), aiRows, {title: t('map_project.ai_rows_without_result', {count: aiRows.length})})
         }
         if(endOfRunNotices.length)
           setAlert({severity: 'warning', message: endOfRunNotices.join(' ')})
@@ -4271,6 +4271,24 @@ const MapProject = () => {
     }
     return false
   }
+  // Shows a refusal that left rows without the AI's result: above the rows, with
+  // the rows behind Details, or in the panel of the one row asked for there. A
+  // run's `title` counts its rows. The refusal's notice gives the line and the
+  // way out when it fits a strip. Any other refusal opens its dialog.
+  const showAILimit = (body, rowIndexes, {title, inPanel = false} = {}) => {
+    const { notice } = toLimitRefusal(body)
+    const fits = fitsStrip(notice)
+    if(fits || title) {
+      const strip = {...(fits ? notice : {tone: 'warning'}), ...(title ? {title} : {}), dismissible: true}
+      if(inPanel)
+        setAIRowNotice({notice: strip, rowIndex: rowIndexes[0]})
+      else
+        setAIRunNotice({notice: strip, details: t('map_project.ai_rows_without_result_details', {rows: formatRowNumbers(rowIndexes)})})
+    }
+    if(!fits)
+      showLimitRefusal(body, 'ai')
+  }
+
   // Opens the at-limit dialog for a preview 403. During a bulk run it opens
   // once, and the run stops sending $match (every later request would 403 too);
   // the quota cache is refreshed once when the run ends instead of per row.
@@ -4300,7 +4318,10 @@ const MapProject = () => {
       runPreviewLimitShownRef.current = true
     } else if(isNumber(rowId))
       refreshMapperQuotaCache()
-    showLimitRefusal(response, stopPhase)
+    if(stopPhase === 'ai' && isNumber(rowId))
+      showAILimit(response, [rowId], {inPanel: options.inPanel})
+    else
+      showLimitRefusal(response, stopPhase)
     return true
   }
 
@@ -6254,7 +6275,9 @@ const MapProject = () => {
   const fetchRecommendation = async (_row, resolvedPromptTemplate = null, isBulk = false) => {
     let __row = row;
     let __index = rowIndex;
-    if(isNumber(_row?.__index)){
+    // The open row's panel asks without naming a row
+    const inPanel = !isNumber(_row?.__index)
+    if(!inPanel){
       __row = _row
       __index = _row.__index
     }
@@ -6303,8 +6326,10 @@ const MapProject = () => {
         aiLimitRef.current.skip(__index)
         return null
       }
-      if(!isBulk)
+      if(!isBulk) {
         GAService.recordActionEvent('MapProject', 'ai_assistant_run', undefined, { mode: 'single' })
+        setAIRowNotice(null)
+      }
       markRecommend(0)
       let rowData = prepareRow(__row, true, true)
 
@@ -6401,7 +6426,7 @@ const MapProject = () => {
           }
         )
         let timestamp = moment().toDate()
-        if(handlePreviewLimitError(response, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai'})) {
+        if(handlePreviewLimitError(response, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {
           markRecommend(-3)
           log({created_at: timestamp, action: 'AIRecommendationLimitReached', extras: {model: requestedModel, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
           return -3
@@ -6447,7 +6472,7 @@ const MapProject = () => {
           scheduleAutoSave('ai_recommendation')
         return 1
       } catch (err) {
-        if(handlePreviewLimitError(err, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai'})) {
+        if(handlePreviewLimitError(err, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {
           markRecommend(-3)
           log({created_at: moment().toDate(), action: 'AIRecommendationLimitReached', extras: {model: requestedModel, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
           return -3
@@ -6760,9 +6785,10 @@ const MapProject = () => {
           </div>
         </Paper>
         {
-          projectNotice && !isConfigFormInline &&
+          (projectNotice || aiRunNotice) && !isConfigFormInline &&
             <div ref={projectNoticeRef} className='col-xs-12 padding-0' style={{minWidth: '665px'}}>
-              <LimitNotice size='strip' notice={projectNotice.notice} detail={projectNotice.detail} onDismiss={() => setProjectNotice(null)} />
+              {projectNotice && <LimitNotice size='strip' notice={projectNotice.notice} detail={projectNotice.detail} onDismiss={() => setProjectNotice(null)} />}
+              {aiRunNotice && <LimitNotice size='strip' notice={aiRunNotice.notice} details={aiRunNotice.details} onDismiss={() => setAIRunNotice(null)} />}
             </div>
         }
         {
@@ -7046,17 +7072,16 @@ const MapProject = () => {
             (previewLimit?.notice || previewLimit?.readOnly) ?
               <LimitNotice
                 open
-                onClose={() => setPreviewLimit(getNextAfter)}
+                onClose={() => setPreviewLimit(null)}
                 notice={previewLimit.notice}
                 detail={previewLimit.detail}
-                affected={previewLimit.affected}
                 errorCode={previewLimit.errorCode}
                 capability={previewLimit.capability}
               /> :
             previewLimitQuota ?
               <QuotaDialog
                 open
-                onClose={() => setPreviewLimit(getNextAfter)}
+                onClose={() => setPreviewLimit(null)}
                 errorCode={previewLimitQuota.errorCode}
                 capability={previewLimit.capability}
                 owner={previewLimit.owner}
@@ -7065,7 +7090,7 @@ const MapProject = () => {
               /> :
               <PreviewLimitDialog
                 open={Boolean(previewLimit)}
-                onClose={() => setPreviewLimit(getNextAfter)}
+                onClose={() => setPreviewLimit(null)}
                 errorCode={previewLimit?.errorCode}
                 capability={previewLimit?.capability}
                 owner={previewLimit?.owner}
@@ -7176,6 +7201,10 @@ const MapProject = () => {
                       row={row}
                       columns={columns}
                     />
+                }
+                {
+                  decisionTab === 'candidates' && isSplitView && aiRowNotice?.rowIndex === rowIndex &&
+                    <LimitNotice size='strip' notice={aiRowNotice.notice} onDismiss={() => setAIRowNotice(null)} sx={{clear: 'both'}} />
                 }
                 {
                   decisionTab === 'candidates' && isSplitView &&

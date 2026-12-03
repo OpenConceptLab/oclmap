@@ -121,6 +121,10 @@ export const orderActions = (actions, size) => {
 // The colour comes from the payload's tone (or its meter's), never from the numbers
 export const getNoticeTone = notice => notice?.tone || notice?.meter?.tone || 'info'
 
+// A notice of one statement, one line and the way out goes in a strip where
+// it's about. One with more to say opens the dialog.
+export const fitsStrip = notice => Boolean(notice) && !notice.meter && !notice.restricted && !notice.still_works
+
 // The icon follows the notice's kind, then its tone
 export const getNoticeIcon = notice => {
   if(notice?.kind === 'read_only')

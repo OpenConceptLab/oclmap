@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createAILimit, getNextAfter, openAfter } from '../aiLimit.js'
+import { createAILimit } from '../aiLimit.js'
 
 const refusal = (scope, used) => ({error_code: 'example_limit_reached', capability: 'example', scope, used})
 
@@ -37,15 +37,4 @@ test('any other refusal stops the step, and the rows it leaves unasked count too
 test('each run starts with no limit met, so one that was raised since is asked again', () => {
   createAILimit().refuse(refusal('account', 30), 0)
   assert.equal(createAILimit().isStopped(), false)
-})
-
-test('a notice opened while another is open shows once that one closes', () => {
-  const first = {errorCode: 'a'}, second = {errorCode: 'b'}, third = {errorCode: 'c'}
-  assert.deepEqual(openAfter(null, first), first)
-  const open = openAfter(openAfter(first, second), third)
-  assert.equal(open.errorCode, 'a')
-  assert.deepEqual(getNextAfter(open), {errorCode: 'b', next: third})
-  assert.deepEqual(getNextAfter(getNextAfter(open)), third)
-  assert.equal(getNextAfter(third), null)
-  assert.equal(getNextAfter(null), null)
 })
