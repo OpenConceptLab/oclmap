@@ -7,7 +7,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns } from '../columnSuggestions.js'
+import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns, hasNameColumn } from '../columnSuggestions.js'
 
 const BASE = [
   {label: 'ID'},
@@ -33,6 +33,22 @@ test('suggestColumnLabels: Name goes to the strongest header, not the first', ()
     suggestColumnLabels(['Test Date', 'Test Description', 'Test Name'], BASE),
     [null, null, 'Name']
   )
+})
+
+test('suggestColumnLabels: clinical headers suggest Name (OpenConceptLab/ocl_online#841)', () => {
+  const headers = ['Diagnosis', 'Diagnoses', 'Procedure', 'Drug', 'Medication', 'Condition', 'Primary diagnosis', 'generic_drug']
+  headers.forEach(header => assert.deepEqual(suggestColumnLabels([header], BASE), ['Name'], header))
+  assert.deepEqual(suggestColumnLabels(['Local Code', 'Diagnosis', 'Group'], BASE), [null, 'Name', null])
+})
+
+test('suggestColumnLabels: a clinical word that only describes another one suggests nothing', () => {
+  const headers = ['Diagnosis Date', 'Drug Dose', 'Procedure Code', 'Medication Route', 'Drug class', 'Conditional']
+  headers.forEach(header => assert.deepEqual(suggestColumnLabels([header], BASE), [null], header))
+})
+
+test('suggestColumnLabels: a name column wins over a clinical one, which wins over a description', () => {
+  assert.deepEqual(suggestColumnLabels(['Drug', 'Drug Name'], BASE), [null, 'Name'])
+  assert.deepEqual(suggestColumnLabels(['Diagnosis Description', 'Diagnosis'], BASE), [null, 'Name'])
 })
 
 test('suggestColumnLabels: exact matches are left alone', () => {
@@ -181,4 +197,15 @@ test('applyTemplateColumns leaves unmatched columns as suggestions and ignores a
   const uploaded = [{label: 'Other', dataKey: 'Other', original: 'Other', auto: true}]
   assert.equal(applyTemplateColumns(uploaded, []), uploaded)
   assert.deepEqual(applyTemplateColumns(uploaded, [{label: 'Name', original: 'Component'}]), uploaded)
+})
+
+test('hasNameColumn: only a column whose mapped field is Name counts', () => {
+  const names = headers => hasNameColumn(upload(headers))
+  assert.equal(names(['Local Code', 'Diagnosis']), true)
+  assert.equal(names(['Name']), true)
+  assert.equal(names(['name']), true)
+  assert.equal(names(['Local Code', 'Synonyms']), false)
+  assert.equal(hasNameColumn(updateColumnState(upload(['Diagnosis']), 0, null)), false)
+  assert.equal(hasNameColumn([]), false)
+  assert.equal(hasNameColumn([{label: undefined}]), false)
 })

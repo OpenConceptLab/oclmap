@@ -16,13 +16,23 @@
 
 const CODE_TOKENS = ['code', 'codes', 'id', 'ids', 'uuid', 'identifier']
 
+// These say what the row is only as the header's last word: "Primary
+// diagnosis" holds names, "Diagnosis Date" doesn't
+// (OpenConceptLab/ocl_online#841).
+const CLINICAL_TOKENS = [
+  'diagnosis', 'diagnoses', 'condition', 'conditions', 'procedure', 'procedures',
+  'drug', 'drugs', 'medication', 'medications'
+]
+
 const SUGGESTION_RULES = [
-  {label: 'Name', tokens: ['name', 'term', 'test', 'description']},
+  {label: 'Name', tokens: ['name', 'term', 'test', ...CLINICAL_TOKENS, 'description']},
   {label: 'Synonyms', tokens: ['synonym', 'synonyms']},
   {label: 'Property: SYSTEM', tokens: ['specimen', 'system', 'sample']},
 ]
 
 const tokenize = header => String(header || '').toLowerCase().split(/[\s_-]+/).filter(Boolean)
+
+const dropDescribingWords = tokens => tokens.filter((token, idx) => idx === tokens.length - 1 || !CLINICAL_TOKENS.includes(token))
 
 export const isCodeLikeHeader = header => tokenize(header).some(token => CODE_TOKENS.includes(token))
 
@@ -51,7 +61,7 @@ export const suggestColumnLabels = (headers, validColumns, reserved = []) => {
     if(isExact(header) || alreadyRecognised || isCodeLikeHeader(header))
       return null
 
-    const tokens = tokenize(header)
+    const tokens = dropDescribingWords(tokenize(header))
     const rule = SUGGESTION_RULES.find(rule => tokens.some(token => rule.tokens.includes(token)))
     return rule ? {idx, rule, rank: rule.tokens.findIndex(token => tokens.includes(token))} : null
   })
@@ -68,6 +78,9 @@ export const suggestColumnLabels = (headers, validColumns, reserved = []) => {
   })
   return suggestions
 }
+
+// AutoMatch compares names, so the form says when no column holds them.
+export const hasNameColumn = columns => columns.some(column => column.label?.toLowerCase() === 'name')
 
 /**
  * Returns a new columns array with one column's mapping changed. A change

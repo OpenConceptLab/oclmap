@@ -49,7 +49,6 @@ import chunk from 'lodash/chunk'
 import get from 'lodash/get'
 import omit from 'lodash/omit'
 import omitBy from 'lodash/omitBy'
-import reject from 'lodash/reject'
 import uniq from 'lodash/uniq'
 import compact from 'lodash/compact'
 import keyBy from 'lodash/keyBy'
@@ -95,6 +94,7 @@ import { aiOnByDefault, getMaxRunRows, getMapperSettings } from '@openconceptlab
 import { createAutosaveScheduler, createLatestSender, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
 import { blockLeaving, continueLeaving, createEditTracker, createRunClosers, getRunLeaveMessageKey, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
 import { editProposed, getColumnsSnapshot } from './unsavedEdits'
+import { getAlgosForRelease, toSelectedAlgo } from './selectedAlgos'
 import MatchSummaryCard from './MatchSummaryCard'
 import MappingDecisionResult from './MappingDecisionResult'
 import DecisionSelector from './DecisionSelector'
@@ -233,6 +233,9 @@ const MapProject = () => {
   const [appliedFacets, setAppliedFacets] = React.useState({});
   const [searchResponse, setSearchResponse] = React.useState({});
   const [algosSelected, setAlgosSelected] = React.useState([])
+  // Once the algorithms are someone's choice, OCL Semantic is no longer selected by
+  // default (OpenConceptLab/ocl_online#841). A saved or copied project's already are.
+  const algosChosenRef = React.useRef(Boolean(params.projectId || templateFromProjectURL))
   const [notes, setNotes] = React.useState({})
   const [mapTypes, setMapTypes] = React.useState({})
   const [proposed, setProposed] = React.useState({})
@@ -2325,7 +2328,7 @@ const MapProject = () => {
     })
   }
 
-  const onRepoVersionChange = version => {
+  const onRepoVersionChange = (version, isRestored=false) => {
     setRepoVersion(version || false)
     setShowTargetRepoVersionError(false)
     // A slower read of an earlier version doesn't overwrite this one's list.
@@ -2334,21 +2337,26 @@ const MapProject = () => {
     if(version?.version_url) {
       setLocales(getDeclaredLocales(version))
       stopTargetMappedSourcesRef.current = readMappedSources(version.version_url, setMappedSources)
-      updateAlgosByRepoVersion(version)
+      updateAlgosByRepoVersion(version, isRestored)
     } else {
       setMappedSources([])
       setLocales([])
     }
   }
 
-  const updateAlgosByRepoVersion = version => {
-    const isLLMAlgoAllowed = version?.match_algorithms?.includes('llm')
-    const index = algos.findIndex(algo => algo.type === 'ocl-semantic')
-    if(index > -1) {
-      if(find(algosSelected, {type: 'ocl-semantic'}) && !isLLMAlgoAllowed) {
-        setAlgosSelected(reject(algosSelected, {type: 'ocl-semantic'}))
-      }
-    }
+  // The versions can load after the algorithms change, so this works on the
+  // list as it is then.
+  const updateAlgosByRepoVersion = (version, isRestored) => {
+    const defaultAlgo = algosChosenRef.current || projectIdRef.current ? null :
+      toSelectedAlgo(find(algos, {type: 'ocl-semantic'}), requestLimits)
+    setAlgosSelected(prev => getAlgosForRelease(prev, version, {defaultAlgo, isRestored}))
+  }
+
+  // The form's changes: only adding or removing an algorithm changes how many there are.
+  const onAlgosSelectedChange = next => {
+    if(Array.isArray(next) && next.length !== algosSelected.length)
+      algosChosenRef.current = true
+    setAlgosSelected(next)
   }
 
   const getFilters = () => {
@@ -3225,7 +3233,10 @@ const MapProject = () => {
       setVersions(fetchedVersions || [])
       setVersionsStatus(fetchedVersions ? null : 'failed')
       noteTargetReadThrottle(response)
-      onRepoVersionChange(savedVersion === undefined ? getDefaultTargetRepoVersion(fetchedVersions) : getSavedTargetRepoVersion(fetchedVersions, savedVersion))
+      if(savedVersion === undefined)
+        onRepoVersionChange(getDefaultTargetRepoVersion(fetchedVersions))
+      else
+        onRepoVersionChange(getSavedTargetRepoVersion(fetchedVersions, savedVersion), true)
     })
   }
 
@@ -6506,7 +6517,7 @@ const MapProject = () => {
       versions={versions}
       algos={algos}
       algosSelected={algosSelected}
-      setAlgosSelected={setAlgosSelected}
+      setAlgosSelected={onAlgosSelectedChange}
       validColumns={headers}
       columns={columns}
       isValidColumnValue={isValidColumnValue}

@@ -38,6 +38,7 @@ import RepoSearchAutocomplete from '../repos/RepoSearchAutocomplete'
 import RepoVersionSearchAutocomplete from '../repos/RepoVersionSearchAutocomplete'
 import CloseIconButton from '../common/CloseIconButton';
 import ColumnMapTable from './ColumnMapTable'
+import { hasNameColumn } from './columnSuggestions'
 import ScoreConfiguration from './ScoreConfiguration'
 import { SCORES_COLOR } from './constants'
 import FilterTable from './FilterTable'
@@ -553,6 +554,12 @@ const ConfigurationForm = ({ project, handleFileUpload, file, owner, setOwner, n
               disabled={locked}
             />
             </LockedFields>
+            {
+              !hasNameColumn(columns) &&
+                <FormHelperText sx={{marginTop: '4px', marginLeft: '8px', color: 'warning.main'}}>
+                  {t('map_project.no_name_column')}
+                </FormHelperText>
+            }
           </>
       }
       {

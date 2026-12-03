@@ -41,7 +41,7 @@ import { needsSessionToken, getTokenFlag, tokenInputValue, removeSavedToken } fr
 import { getRequestLimits, getRequestSettings } from './requestLimits'
 import { dropVersion } from '../../common/utils'
 import { LockedFields, useEditLock } from '../common/NoticeLock'
-import { patchSelected, customCheckReply } from './selectedAlgos'
+import { patchSelected, customCheckReply, toSelectedAlgo } from './selectedAlgos'
 import {
   applyBridgeCanonical,
   getDefaultBridgeRepoVersion,
@@ -357,14 +357,7 @@ export default function MultiAlgoSelector({
       id = `${id}-1`
       name = `${name}-1`
     }
-    const defaults = {
-      ...omit(algo, ['getIcon', 'disabled', 'description', 'url']),
-      id: id,
-      name: name,
-      batch_size: getRequestSettings(algo, requestLimits).batchSize,
-      concurrent_requests: getRequestSettings(algo, requestLimits).concurrentRequests,
-      __key: Math.random(100).toString()
-    };
+    const defaults = {...toSelectedAlgo(algo, requestLimits), id, name};
 
     commitValue([...(latestValueRef.current || []), defaults]);
     setExpanded((prev) => {
