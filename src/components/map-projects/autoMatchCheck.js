@@ -18,8 +18,7 @@ const useAutoMatchCheck = selection => ({summary: null, notices: []})
 
 // Whether the OCL AI Assistant may start ticked when the dialog opens, given
 // {aiAssistant}.
-// eslint-disable-next-line no-unused-vars
-export const aiOnByDefault = context => true
+export const aiOnByDefault = () => true
 
 // The most rows a run may include, given {matchAlgorithmCount}, or null for
 // all of the rows in its scope. A run takes its scope's first rows.
