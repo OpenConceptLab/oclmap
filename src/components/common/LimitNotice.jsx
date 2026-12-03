@@ -114,12 +114,18 @@ const Scope = ({notice, sx}) => {
   )
 }
 
-const Reset = ({notice}) => notice.reset ? (
-  <Box sx={{display: 'flex', alignItems: 'flex-start', gap: 0.75, fontSize: '13px', color: 'surface.contrastText'}}>
-    <EventRepeatIcon sx={{fontSize: '17px', color: 'secondary.main', mt: '1px'}} />
-    <span>{notice.reset}</span>
-  </Box>
-) : null
+// A cap never resets, so its line has no calendar.
+const Reset = ({notice}) => {
+  if(!notice.reset)
+    return null
+  const Icon = notice.kind === 'cap' ? InfoOutlinedIcon : EventRepeatIcon
+  return (
+    <Box sx={{display: 'flex', alignItems: 'flex-start', gap: 0.75, fontSize: '13px', color: 'surface.contrastText'}}>
+      <Icon sx={{fontSize: '17px', color: 'secondary.main', mt: '1px'}} />
+      <span>{notice.reset}</span>
+    </Box>
+  )
+}
 
 const Meter = ({notice}) => notice.meter ? (
   <Box sx={{display: 'flex', flexDirection: 'column', gap: 1}}>
@@ -170,7 +176,7 @@ const NoticeDialog = ({open, onClose, notice, errorCode, capability}) => {
   const actions = orderActions(notice.actions, 'dialog')
   return (
     <Dialog open={open} onClose={onClose} maxWidth='sm' fullWidth>
-      <DialogTitle sx={{display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5}}>
+      <DialogTitle sx={{display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5, textWrap: 'balance'}}>
         {notice.title}
         <CloseIconButton onClick={onClose} aria-label={t('common.close')} sx={{mt: -0.5, mr: -1, ml: 'auto'}} />
       </DialogTitle>

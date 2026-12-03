@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const {
-  capabilityNoteReducer, getCapabilityNoteRequest, toCapabilityNote, toCapabilityNoteKey,
+  capabilityNoteReducer, fetchCapabilityNotice, getCapabilityNoteRequest, toCapabilityNote, toCapabilityNoteKey,
 } = await import('../capabilityNote.js')
 
 const REQUEST = {baseURL: 'https://api.example.org/', token: 'personal-token', capability: 'example.capability', owner: '/orgs/Example/', lang: 'pt-BR'}
@@ -24,6 +24,27 @@ test('shows only a non-empty string it is sent', () => {
   assert.equal(toCapabilityNote({message: ' A line from the API. '}), 'A line from the API.')
   for(const data of [undefined, null, {}, {message: null}, {message: ''}, {message: '  '}, {message: 3}, {message: {text: 'x'}}, 'text'])
     assert.equal(toCapabilityNote(data), null, JSON.stringify(data))
+})
+
+test('the notice sent beside the line, for a page that stops before it asks', async () => {
+  const asked = []
+  const get = reply => (url, options) => {
+    asked.push([url, options.params, options.headers])
+    return reply
+  }
+  const { url, params, headers } = getCapabilityNoteRequest(REQUEST)
+
+  const notice = await fetchCapabilityNotice(get(Promise.resolve({data: {message: 'A line.', notice: {title: 'A title', reset: 'A line.', actions: [{label: 'Go', url: 'https://example.org/', kind: 'primary'}]}}})), REQUEST)
+
+  assert.deepEqual(notice, {title: 'A title', reset: 'A line.', actions: [{label: 'Go', url: 'https://example.org/', kind: 'primary'}]})
+  assert.deepEqual(asked, [[url, params, headers]])
+})
+
+test('no notice: none sent, an API without the route, a failure, or nothing to ask with', async () => {
+  for(const data of [{message: 'A line.'}, {message: null, notice: null}, {notice: {reset: 'No title.'}}, 'text'])
+    assert.equal(await fetchCapabilityNotice(() => Promise.resolve({data}), REQUEST), null, JSON.stringify(data))
+  assert.equal(await fetchCapabilityNotice(() => Promise.reject({response: {status: 404, data: {}}}), REQUEST), null)
+  assert.equal(await fetchCapabilityNotice(() => assert.fail('asked'), {...REQUEST, owner: undefined}), null)
 })
 
 const keyFor = (owner, lang = 'en') => toCapabilityNoteKey({capability: 'example.capability', owner, lang})

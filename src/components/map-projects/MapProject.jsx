@@ -121,6 +121,7 @@ import { toLimitRefusal } from '../common/limitNotice.js'
 import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
 import { getPreviewLimitError, isAIPreviewLimitError, isPreviewLimitError } from './previewLimits'
+import { fetchNewProjectNotice } from './newProjectNotice'
 import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
 import { getAIAssistantChoices, getModelUsed, getPromptTemplateKey, createLatestRequestGate } from './aiVisibility'
 import { DEFAULT_ENCODER_MODEL } from './rerankerModels'
@@ -168,7 +169,7 @@ const fetchMappedSourcesPage = (url, page) => APIService.new().overrideURL(url).
 }, true)
 
 const MapProject = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { toggles, setAlert: baseSetAlert, setProjectRowSearch } = React.useContext(OperationsContext);
   const user = getCurrentUser()
   const [mapperQuotaCacheVersion, setMapperQuotaCacheVersion] = React.useState(0)
@@ -6565,7 +6566,7 @@ const MapProject = () => {
     event.stopPropagation()
     const blockReason = getNewProjectBlockReason()
     if(blockReason) {
-      setPreviewLimit({errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason]})
+      fetchNewProjectNotice(blockReason, i18n.language).then(notice => setPreviewLimit({errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason], notice}))
       return
     }
     if(project?.url) {
