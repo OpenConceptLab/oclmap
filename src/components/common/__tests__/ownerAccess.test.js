@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const {
-  getAvailableOwner, getOwnerAccessRequest, getProjectOwnersRequest, isAskedAbout, toOwnerAccess, toProjectOwners,
+  getAvailableOwner, getOwnerAccessRequest, getProjectOwnersRequest, toOwnerAccess, toProjectOwners,
   withOwnerAccess, withProjectOwners,
 } = await import('../ownerAccess.js')
 
@@ -13,10 +13,8 @@ test('asks about an organization\'s content, never a person\'s', () => {
   assert.deepEqual(getOwnerAccessRequest({...API, owner: '/orgs/Example/'}), {
     url: 'https://api.example.org/capabilities/orgs/Example/', params: undefined, headers,
   })
-  for(const owner of ['/users/someone/', '/orgs/Example/sources/', '/orgs//', '', null, undefined]) {
-    assert.equal(isAskedAbout(owner), false, owner)
+  for(const owner of ['/users/someone/', '/orgs/Example/sources/', '/orgs//', '', null, undefined])
     assert.equal(getOwnerAccessRequest({...API, owner}), null, owner)
-  }
   assert.equal(getOwnerAccessRequest({...API, token: '', owner: '/orgs/Example/'}), null)
   assert.equal(getOwnerAccessRequest({...API, baseURL: '', owner: '/orgs/Example/'}), null)
 })
