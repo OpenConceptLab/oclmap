@@ -152,19 +152,15 @@ test('clearRunRowStatuses: a run cut to its first rows keeps the proposals on th
 })
 
 test('shouldStopAIStep: keeps going with no failures', () => {
-  assert.equal(shouldStopAIStep({ quotaExhausted: false, failuresInARow: 0 }), false)
+  assert.equal(shouldStopAIStep({ failuresInARow: 0 }), false)
 })
 
 test('shouldStopAIStep: one failed row does not stop the AI step', () => {
-  assert.equal(shouldStopAIStep({ quotaExhausted: false, failuresInARow: 1 }), false)
+  assert.equal(shouldStopAIStep({ failuresInARow: 1 }), false)
 })
 
 test('shouldStopAIStep: two failed rows in a row stop the AI step', () => {
-  assert.equal(shouldStopAIStep({ quotaExhausted: false, failuresInARow: 2 }), true)
-})
-
-test('shouldStopAIStep: a spent AI quota stops the AI step', () => {
-  assert.equal(shouldStopAIStep({ quotaExhausted: true, failuresInARow: 0 }), true)
+  assert.equal(shouldStopAIStep({ failuresInARow: 2 }), true)
 })
 
 test('getAIRequestIdempotencyKey: one key per project, row and request, whatever the retry attempt', () => {

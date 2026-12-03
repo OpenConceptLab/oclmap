@@ -20,6 +20,7 @@ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined'
 import OpenInNewIcon from '@mui/icons-material/OpenInNew'
 import PersonOutlineIcon from '@mui/icons-material/PersonOutlined'
+import TableRowsOutlinedIcon from '@mui/icons-material/TableRowsOutlined'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
 
 import GAService from '../../services/GAService'
@@ -133,11 +134,13 @@ const Meter = ({notice}) => notice.meter ? (
   </Box>
 ) : null
 
-// Restricted, still works and who manages it, each with its icon.
-const Rows = ({notice}) => {
+// What's restricted, what still works and who manages it, each with its icon.
+// What the app says the limit affected takes the place of what's restricted.
+const Rows = ({notice, affected}) => {
   const { t } = useTranslation()
   const colours = toneOf(getNoticeTone(notice))
   const rows = [
+    affected ? {key: 'affected', Icon: TableRowsOutlinedIcon, colour: colours.main, ...affected} :
     notice.restricted && {key: 'restricted', Icon: notice.kind === 'read_only' ? LockOutlinedIcon : DoNotDisturbOnOutlinedIcon, colour: colours.main, label: t('limit_notice.restricted'), text: notice.restricted},
     notice.still_works && {key: 'still_works', Icon: CheckCircleOutlineIcon, colour: '#2e7d32', label: t('limit_notice.still_works'), text: notice.still_works},
     notice.managed_by && {key: 'managed_by', Icon: GroupOutlinedIcon, colour: 'secondary.main', text: notice.managed_by},
@@ -164,7 +167,7 @@ const useNoticeEvents = (open, errorCode, capability) => {
   return action => GAService.recordActionEvent('Limit', 'limit_action_click', errorCode, {...subject, action_kind: action.kind})
 }
 
-const NoticeDialog = ({open, onClose, notice, errorCode, capability}) => {
+const NoticeDialog = ({open, onClose, notice, affected, errorCode, capability}) => {
   const { t } = useTranslation()
   const onActionClick = useNoticeEvents(open, errorCode, capability)
   const actions = orderActions(notice.actions, 'dialog')
@@ -184,7 +187,7 @@ const NoticeDialog = ({open, onClose, notice, errorCode, capability}) => {
             </Box>
         }
         <Box sx={{mt: 2, display: 'flex', flexDirection: 'column', gap: 1.5, fontSize: '14.5px', lineHeight: 1.5, color: 'surface.contrastText'}}>
-          <Rows notice={notice} />
+          <Rows notice={notice} affected={affected} />
         </Box>
       </DialogContent>
       <DialogActions disableSpacing sx={{p: 0, pt: 3, gap: 1, flexWrap: 'wrap', justifyContent: 'flex-end', flexDirection: {xs: 'column-reverse', sm: 'row'}, alignItems: {xs: 'stretch', sm: 'center'}}}>
@@ -268,12 +271,13 @@ const Strip = ({notice, detail, onDismiss, sx}) => {
   )
 }
 
-// size: 'dialog' (with open and onClose) or 'strip'.
-const LimitNotice = ({size = 'dialog', notice, detail, open, onClose, onDismiss, errorCode, capability, sx}) => {
+// size: 'dialog' (with open and onClose) or 'strip'. `affected` is the app's
+// own {label, text} for the dialog, such as the rows a run left.
+const LimitNotice = ({size = 'dialog', notice, detail, affected, open, onClose, onDismiss, errorCode, capability, sx}) => {
   if(size === 'strip')
     return <Strip notice={notice} detail={detail} onDismiss={onDismiss} sx={sx} />
   if(notice)
-    return <NoticeDialog open={Boolean(open)} onClose={onClose} notice={notice} errorCode={errorCode} capability={capability} />
+    return <NoticeDialog open={Boolean(open)} onClose={onClose} notice={notice} affected={affected} errorCode={errorCode} capability={capability} />
   return <FallbackDialog open={Boolean(open)} onClose={onClose} detail={detail} errorCode={errorCode} capability={capability} />
 }
 

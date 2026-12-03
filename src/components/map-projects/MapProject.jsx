@@ -121,6 +121,7 @@ import { toLimitRefusal } from '../common/limitNotice.js'
 import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
 import { getPreviewLimitError, isAIPreviewLimitError, isPreviewLimitError } from './previewLimits'
+import { createAILimit, getNextAfter, openAfter } from './aiLimit'
 import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
 import { getAIAssistantChoices, getModelUsed, getPromptTemplateKey, createLatestRequestGate } from './aiVisibility'
 import { DEFAULT_ENCODER_MODEL } from './rerankerModels'
@@ -286,12 +287,9 @@ const MapProject = () => {
   // The row a bridge $match is for, set around the call into the Bridge Match
   // component (see getBridgeMatchService).
   const bridgeCallContextRef = React.useRef(null)
-  // ai_assistant.calls is a one-time allowance (no reset, R2) - once exhausted it
-  // stays exhausted for the rest of the session, so this is never reset per-run.
-  // A refusal scoped to its request skips only its row and never sets it.
-  const aiQuotaExhaustedRef = React.useRef(false);
-  // The current run skipped a row's AI step for a refusal scoped to its request.
-  const aiQuotaSkippedRef = React.useRef(false);
+  // The limit the current run's AI step met, if any. Each run has its own: an
+  // allowance can renew or be raised while the project is open.
+  const aiLimitRef = React.useRef(createAILimit());
   // Consecutive rows whose AI step failed for a reason other than quota. Reset
   // at the start of each run's AI step (see shouldStopAIStep).
   const aiFailuresInARowRef = React.useRef(0);
@@ -2293,7 +2291,7 @@ const MapProject = () => {
       algoIds: run.algoIds?.length ? run.algoIds : map(selectedAlgos, 'id'),
       aiOnly: Boolean(run.aiOnly),
       aborted,
-      stoppedForQuota: Boolean(matchQuotaStopRef.current || (run.aiOnly && (aiQuotaExhaustedRef.current || aiQuotaSkippedRef.current))),
+      stoppedForQuota: Boolean(matchQuotaStopRef.current || (run.aiOnly && aiLimitRef.current.getRows().length > 0)),
     })
     // The tab is closing: one request, sent before this function yields.
     if(keepalive)
@@ -2576,7 +2574,7 @@ const MapProject = () => {
     matchQuotaStopRef.current = null;
     rerankQuotaStopRef.current = null;
     runPreviewLimitShownRef.current = false;
-    aiQuotaSkippedRef.current = false;
+    aiLimitRef.current = createAILimit();
     const selectedRowIndexes = getSelectedRowIndexes(rows)
     const isAutoMatchUnmappedOnly = autoMatchScope === 'unmapped'
     const isAutoMatchAllIncludingApproved = autoMatchScope === 'allIncludingApproved'
@@ -2909,6 +2907,17 @@ const MapProject = () => {
             ...details, ...(rateLimited ? {time: formatClockTime(throttle.retryAt)} : {}),
           }))
         }
+        const aiLimit = aiLimitRef.current
+        if(!isRunStopped() && aiLimit.getRefusal()) {
+          const rows = formatRowNumbers(aiLimit.getRows())
+          const refusal = {...toLimitRefusal(aiLimit.getRefusal()), phase: 'ai'}
+          // Its notice also names the rows. A dialog without one can't.
+          if(refusal.notice)
+            refusal.affected = {label: t('map_project.ai_rows_without_result_label'), text: t('map_project.ai_rows_without_result', {rows})}
+          else
+            endOfRunNotices.push(t('map_project.auto_match_rows_without_ai', {count: aiLimit.getRows().length, rows}))
+          setPreviewLimit(open => openAfter(open, refusal))
+        }
         if(endOfRunNotices.length)
           setAlert({severity: 'warning', message: endOfRunNotices.join(' ')})
         if(!isRunStopped() && matchQuotaStopRef.current)
@@ -2981,10 +2990,11 @@ const MapProject = () => {
     aiFailuresInARowRef.current = 0
     for (let index = 0; index < _rows.length; index++) {
       if (isStopped()) break;
-      // AI quota exhausted, or the AI service failing row after row: stop calling
-      // the AI step only. Matching itself already finished before this loop
-      // starts, so nothing else aborts.
-      if (shouldStopAIStep({quotaExhausted: aiQuotaExhaustedRef.current, failuresInARow: aiFailuresInARowRef.current})) break;
+      // The AI service failing row after row: stop calling the AI step only.
+      // Matching itself already finished before this loop starts, so nothing
+      // else aborts. After a limit stops the step, fetchRecommendation asks
+      // for no more rows and notes the ones that needed it (aiLimitRef).
+      if (shouldStopAIStep({failuresInARow: aiFailuresInARowRef.current})) break;
 
       // A stopped run moves on; the row's call finishes in the background.
       const result = await untilCancelled(fetchRecommendation(_rows[index], resolvedPromptTemplate, true), isStopped);
@@ -4264,27 +4274,20 @@ const MapProject = () => {
   // Opens the at-limit dialog for a preview 403. During a bulk run it opens
   // once, and the run stops sending $match (every later request would 403 too);
   // the quota cache is refreshed once when the run ends instead of per row.
+  // A run's AI step tells the user when it ends, with the rows it left.
   const handlePreviewLimitError = (value, rowId, algoId, options = {}) => {
     const response = getPreviewLimitError(value)
     if(!response)
       return false
     const isRun = options.isRun === undefined ? isBulkMatchRunningRef.current : options.isRun
     const stopPhase = options.stopPhase || (isAIPreviewLimitError(response.error_code) ? 'ai' : 'match')
-    // A refusal scoped to its request skips that row: another may still go
-    // through. Any other scope, or none, stops the AI step.
-    const skipsRow = stopPhase === 'ai' && response.scope === 'request'
-    const stopsAIStep = stopPhase === 'ai' && !skipsRow
     setIsLoadingInDecisionView(false)
     if(isNumber(rowId) && !restoreRefreshRowStage(rowId) && algoId)
       markAlgo(rowId, algoId, -2)
-    // A refusal scoped to its request opens no dialog: only its row is
-    // skipped, and a run goes on. A superseded run's late one comes with no
-    // row, and isn't this run's.
-    if(skipsRow) {
-      if(isRun && isNumber(rowId))
-        aiQuotaSkippedRef.current = true
-      else if(!isRun && isNumber(rowId))
-        refreshMapperQuotaCache()
+    if(isRun && stopPhase === 'ai') {
+      // A superseded run's late one comes with no row, and isn't this run's.
+      if(isNumber(rowId))
+        aiLimitRef.current.refuse(response, rowId)
       return true
     }
     if(isRun) {
@@ -4292,17 +4295,11 @@ const MapProject = () => {
         matchQuotaStopRef.current = response.error_code
       if(stopPhase === 'rerank' && !rerankQuotaStopRef.current)
         rerankQuotaStopRef.current = response.error_code
-      if(stopsAIStep)
-        aiQuotaExhaustedRef.current = true
       if(runPreviewLimitShownRef.current)
         return true
       runPreviewLimitShownRef.current = true
-    } else {
-      if(stopsAIStep)
-        aiQuotaExhaustedRef.current = true
-      if(isNumber(rowId))
-        refreshMapperQuotaCache()
-    }
+    } else if(isNumber(rowId))
+      refreshMapperQuotaCache()
     showLimitRefusal(response, stopPhase)
     return true
   }
@@ -6284,12 +6281,15 @@ const MapProject = () => {
     // single-row clicks always append a new entry to the analysis history.
     const isAutoMatch = Boolean(resolvedPromptTemplate)
     const existingAnalyses = analysis[__index] || []
+    // Once a limit stopped the run's AI step, this only finds out whether the
+    // row needed it.
+    const isLimitStopped = isBulk && aiLimitRef.current.isStopped()
     // After a rerank quota stop, a bulk run reaches this row without rerank
     // having waited for its lookups; wait here so the AI, and the pool
     // fingerprint, see the looked-up concepts. The wait is bounded: a lookup
     // can stay pending for good, and the run then goes ahead without it, and
     // doesn't wait on that lookup again for later rows.
-    if(isBulk && isNumber(__index)) {
+    if(isBulk && isNumber(__index) && !isLimitStopped) {
       await waitForLookups(getPendingRowLookups(rowMatchStateRef.current[__index], inFlightLookupsRef.current), AI_LOOKUP_WAIT_MS, stuckLookupsRef.current)
       // The user may have pressed Stop while this row waited.
       if(abortRef.current || isSuperseded())
@@ -6299,6 +6299,10 @@ const MapProject = () => {
     const candidatePoolFingerprint = getCandidatePoolFingerprint(v2?.recommendable_concepts)
     const alreadyAnalyzed = isAutoMatch && hasCurrentAnalysis(existingAnalyses, candidatePoolFingerprint)
     if(isNumber(__index) && repoVersion && !alreadyAnalyzed && (v2?.recommendable_concepts?.length || 0) > 0) {
+      if(isLimitStopped) {
+        aiLimitRef.current.skip(__index)
+        return null
+      }
       if(!isBulk)
         GAService.recordActionEvent('MapProject', 'ai_assistant_run', undefined, { mode: 'single' })
       markRecommend(0)
@@ -7042,16 +7046,17 @@ const MapProject = () => {
             (previewLimit?.notice || previewLimit?.readOnly) ?
               <LimitNotice
                 open
-                onClose={() => setPreviewLimit(null)}
+                onClose={() => setPreviewLimit(getNextAfter)}
                 notice={previewLimit.notice}
                 detail={previewLimit.detail}
+                affected={previewLimit.affected}
                 errorCode={previewLimit.errorCode}
                 capability={previewLimit.capability}
               /> :
             previewLimitQuota ?
               <QuotaDialog
                 open
-                onClose={() => setPreviewLimit(null)}
+                onClose={() => setPreviewLimit(getNextAfter)}
                 errorCode={previewLimitQuota.errorCode}
                 capability={previewLimit.capability}
                 owner={previewLimit.owner}
@@ -7060,7 +7065,7 @@ const MapProject = () => {
               /> :
               <PreviewLimitDialog
                 open={Boolean(previewLimit)}
-                onClose={() => setPreviewLimit(null)}
+                onClose={() => setPreviewLimit(getNextAfter)}
                 errorCode={previewLimit?.errorCode}
                 capability={previewLimit?.capability}
                 owner={previewLimit?.owner}
