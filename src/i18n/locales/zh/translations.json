@@ -98,7 +98,10 @@
     "sign_in_success": "已成功登录。",
     "sign_in_error": "当前无法登录。",
     "email_verified_sign_in": "您的电子邮件已验证。请登录以继续。",
-    "sign_in_to_continue": "请登录以继续。"
+    "sign_in_to_continue": "请登录以继续。",
+    "sign_in_again_title": "请重新登录以继续",
+    "sign_in_again_body": "您已登出。请保持此标签页打开：您的工作仍保留在这里。",
+    "sign_in_again_other_person": "此浏览器当前以 {{otherPerson}} 的身份登录。请以 {{person}} 的身份登录以继续。"
   },
   "custom_attributes": {
     "label": "自定义属性",

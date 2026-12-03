@@ -98,7 +98,10 @@
     "sign_in_success": "Entrada realizada com sucesso.",
     "sign_in_error": "Não foi possível entrar no momento.",
     "email_verified_sign_in": "Seu e-mail foi verificado. Entre para continuar.",
-    "sign_in_to_continue": "Entre para continuar."
+    "sign_in_to_continue": "Entre para continuar.",
+    "sign_in_again_title": "Entre novamente para continuar",
+    "sign_in_again_body": "Sua sessão foi encerrada. Mantenha esta aba aberta: seu trabalho está esperando aqui.",
+    "sign_in_again_other_person": "Este navegador está conectado como {{otherPerson}}. Entre como {{person}} para continuar."
   },
   "custom_attributes": {
     "label": "Atributos personalizados",
