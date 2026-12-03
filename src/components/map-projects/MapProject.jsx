@@ -2922,8 +2922,9 @@ const MapProject = () => {
           const aiRows = aiLimitRef.current.getRows()
           showAILimit(aiLimitRef.current.getRefusal(), aiRows, {
             title: t('map_project.ai_rows_without_result', {count: aiRows.length}),
-            // Only a run that matches changes the approved rows it includes
-            approved: isAIOnly && aiRows.some(index => rowStatuses.reviewed.includes(index)),
+            // The selected rows again, or approved ones, which only a run that
+            // matches changes: Unmapped & proposed rows would add or miss some
+            useSelected: isAutoMatchSelectedRows || (isAIOnly && aiRows.some(index => rowStatuses.reviewed.includes(index))),
           })
         }
         if(endOfRunNotices.length)
@@ -4290,9 +4291,9 @@ const MapProject = () => {
   // the rows, with which rows behind Details, or in the panel of the one row
   // asked for there. A run's `title` counts its rows, and the rest is the
   // refusal's notice. A refusal whose notice doesn't fit a strip, or that has
-  // none, opens its dialog, once a run. `approved`: some rows are approved, so
-  // only Selected rows takes them all.
-  const showAILimit = (body, rowIndexes, {title, approved = false, inPanel = false} = {}) => {
+  // none, opens its dialog, once a run. `useSelected`: the scope that finishes
+  // them is Selected rows.
+  const showAILimit = (body, rowIndexes, {title, useSelected = false, inPanel = false} = {}) => {
     const { notice } = toLimitRefusal(body)
     if(!fitsStrip(notice)) {
       if(!title || !runPreviewLimitShownRef.current)
@@ -4305,7 +4306,7 @@ const MapProject = () => {
     else
       (title ? setAIRunNotice : setAITableNotice)({notice: strip, details: t('map_project.ai_rows_without_result_details', {
         rows: formatRowNumbers(rowIndexes, {maxRanges: Infinity}),
-        scope: t(approved ? 'map_project.auto_match_scope_selected' : 'map_project.auto_match_scope_unmapped_proposed'),
+        scope: t(useSelected ? 'map_project.auto_match_scope_selected' : 'map_project.auto_match_scope_unmapped_proposed'),
       })})
   }
 
