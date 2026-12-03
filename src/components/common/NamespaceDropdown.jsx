@@ -6,26 +6,73 @@ import ListItem from '@mui/material/ListItem'
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
 import InputAdornment from '@mui/material/InputAdornment';
+import Box from '@mui/material/Box'
+import Link from '@mui/material/Link'
+import Tooltip from '@mui/material/Tooltip'
+import useMediaQuery from '@mui/material/useMediaQuery'
+import { visuallyHidden } from '@mui/utils'
 import GlobalIcon from '@mui/icons-material/Language';
 import filter from 'lodash/filter';
 import { getCurrentUser, getCurrentUserOrgs } from '../../common/utils';
 import UserIcon from '../users/UserIcon';
 import OrgIcon from '../orgs/OrgIcon';
+import { LockMark } from './NoticeLock'
 
 
-const OwnerOption = ({ option, selected, ...rest }) => {
-  return (
-    <ListItem id={option.id} selected={selected} {...rest}>
-      <ListItemIcon sx={{minWidth: 'auto', marginRight: '16px'}}>
+// An owner that can't be chosen is listed, locked, with why on hover or tap.
+// MUI turns a disabled option's pointer events off, which would stop the
+// tooltip, so they're back on here and the option takes no click.
+const OwnerOption = ({ option, selected, onClick, sx, ...rest }) => {
+  const { unavailable } = option
+  const { reason, link } = unavailable || {}
+  const isNarrow = useMediaQuery(theme => theme.breakpoints.down('md'))
+  const item = (
+    <ListItem
+      id={option.id}
+      selected={selected}
+      {...rest}
+      onClick={unavailable ? undefined : onClick}
+      sx={unavailable ? {...sx, '&.MuiAutocomplete-option[aria-disabled="true"]': {opacity: 1, pointerEvents: 'auto', cursor: 'default'}} : sx}
+    >
+      <ListItemIcon sx={{minWidth: 'auto', marginRight: '16px', opacity: unavailable ? 0.38 : 1}}>
         {option.icon}
       </ListItemIcon>
-      <ListItemText primary={option.id} secondary={option.name} />
+      <ListItemText primary={option.id} secondary={option.name} sx={unavailable ? {opacity: 0.38, flex: '0 1 auto'} : undefined} />
+      {
+        unavailable &&
+          <Box component='span' sx={{display: 'inline-flex', fontSize: '16px', marginLeft: '8px'}}><LockMark /></Box>
+      }
+      {reason && <span style={visuallyHidden}>{reason}</span>}
     </ListItem>
   )
+  return reason ? (
+    <Tooltip
+      describeChild
+      placement={isNarrow ? 'top-start' : 'right'}
+      enterTouchDelay={0}
+      leaveTouchDelay={6000}
+      title={
+        <React.Fragment>
+          {reason}
+          {
+            link &&
+              <Box component='span' sx={{display: 'block', marginTop: '4px'}}>
+                <Link href={link.url} target='_blank' rel='noopener noreferrer' color='inherit'>{link.label}</Link>
+              </Box>
+          }
+        </React.Fragment>
+      }
+    >
+      {item}
+    </Tooltip>
+  ) : item
 }
 
 
-const NamespaceDropdown = ({onChange, label, id, owner, backgroundColor, asOwner, personalOnly, size, disabled, sx, helperText}) => {
+// `orgAvailability` ({organization url: {available, reason, link}}): which of the
+// person's organizations can be chosen. Each is listed, whatever
+// `personalOnly` says; without it, `personalOnly` leaves them out.
+const NamespaceDropdown = ({onChange, label, id, owner, backgroundColor, asOwner, personalOnly, orgAvailability, size, disabled, sx, helperText}) => {
   const { t } = useTranslation()
   const user = getCurrentUser()
   const [ownerOptions, setOwnerOptions] = React.useState([])
@@ -36,9 +83,10 @@ const NamespaceDropdown = ({onChange, label, id, owner, backgroundColor, asOwner
     ]
     if(!asOwner)
       options = [global, ...options]
-    if(!personalOnly) {
+    if(orgAvailability || !personalOnly) {
       getCurrentUserOrgs().forEach(org => {
-        options.push({url: org.url, id: org.id, type: org.type, name: org.name, icon: <OrgIcon noLink strict logoClassName='user-img-xsmall' org={org} />, group: t('org.my')})
+        const unavailable = orgAvailability && !orgAvailability[org.url]?.available ? (orgAvailability[org.url] || {}) : null
+        options.push({url: org.url, id: org.id, type: org.type, name: org.name, icon: <OrgIcon noLink strict logoClassName='user-img-xsmall' org={org} />, group: t('org.my'), unavailable})
       })
     }
     setOwnerOptions(options)
@@ -46,7 +94,7 @@ const NamespaceDropdown = ({onChange, label, id, owner, backgroundColor, asOwner
 
   React.useEffect(() => {
     prepareOwnerOptions()
-  }, [personalOnly, asOwner])
+  }, [personalOnly, orgAvailability, asOwner])
 
   const filterOptions = (options, { inputValue }) => inputValue ? filter(options, option => option.id.toLowerCase().includes(inputValue.toLowerCase()) || option.name.toLowerCase().includes(inputValue.toLowerCase())) : options;
   const selectedOption = ownerOptions.find(value => value?.url === owner) || ''
@@ -61,6 +109,8 @@ const NamespaceDropdown = ({onChange, label, id, owner, backgroundColor, asOwner
       blurOnSelect
       id={id}
       options={ownerOptions}
+      getOptionDisabled={option => Boolean(option.unavailable)}
+      disabledItemsFocusable
       value={selectedOption}
       groupBy={option => option.group}
       getOptionLabel={option => option.id || ''}

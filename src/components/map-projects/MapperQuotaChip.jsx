@@ -33,9 +33,10 @@ const AIAssistantUsageChip = ({usage, size}) => {
 }
 
 // `projectId`: the map project open, whose OCL AI Assistant report it shows.
-const MapperQuotaChip = ({size = 'small', projectId}) => {
+// `user`: the person as they are on it.
+const MapperQuotaChip = ({size = 'small', projectId, user}) => {
   const { t } = useTranslation()
-  const preview = getMapperPreview({projectId})
+  const preview = getMapperPreview({projectId, user})
   const { rowsPerProject, matchOperations, aiAssistantCalls, aiAssistantUsage, projects } = preview
 
   if(!preview.hasAccess) return null
