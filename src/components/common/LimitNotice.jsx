@@ -270,7 +270,7 @@ const Strip = ({notice, detail, details, onDismiss, sx}) => {
         {
           details &&
             <Collapse in={open}>
-              <Typography sx={{fontSize: '13.5px', lineHeight: 1.45, color: 'surface.contrastText'}}>{details}</Typography>
+              <Typography sx={{fontSize: '13.5px', lineHeight: 1.45, color: 'surface.contrastText', maxHeight: '120px', overflowY: 'auto'}}>{details}</Typography>
             </Collapse>
         }
       </Box>

@@ -398,7 +398,7 @@
     "auto_match_rows_throttled": "O servidor estava ocupado, então {{count}} linha(s) de entrada não foram correspondidas: {{details}}. Nada falhou. Execute o AutoMatch nessas linhas novamente mais tarde para concluí-las.",
     "ai_rows_without_result_one": "{{count}} linha está sem resultado do Assistente de IA do OCL",
     "ai_rows_without_result_other": "{{count}} linhas estão sem resultado do Assistente de IA do OCL",
-    "ai_rows_without_result_details": "Linhas de entrada: {{rows}}. Para concluí-las depois, execute o AutoMatch em Linhas não mapeadas e propostas com Recuperar candidatos desmarcado.",
+    "ai_rows_without_result_details": "Linhas de entrada: {{rows}}. Para concluí-las depois, execute o AutoMatch em {{scope}} com Recuperar candidatos desmarcado.",
     "auto_match_no_algorithms": "Nenhum algoritmo de correspondência está configurado para este projeto, então o AutoMatch não pode recuperar candidatos.",
     "auto_match_no_runnable_algorithms": "Os algoritmos de correspondência deste projeto não estão disponíveis para você, então o AutoMatch não pode recuperar candidatos.",
     "auto_match_configure_algorithms": "Configurar",

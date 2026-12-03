@@ -291,10 +291,11 @@ const MapProject = () => {
   // allowance can renew or be raised while the project is open.
   const aiLimitRef = React.useRef(createAILimit());
   // What a limit left of the AI's work, in a strip until it's closed: a run's
-  // rows above the rows ({notice, details}), and the row asked for from its
-  // panel there ({notice, rowIndex}).
+  // rows above the rows ({notice, details}), and each row asked for from its
+  // panel there ({rowIndex: notice}).
   const [aiRunNotice, setAIRunNotice] = React.useState(null)
-  const [aiRowNotice, setAIRowNotice] = React.useState(null)
+  const [aiRowNotices, setAIRowNotices] = React.useState({})
+  const closeAIRowNotice = index => setAIRowNotices(prev => omit(prev, index))
   // Consecutive rows whose AI step failed for a reason other than quota. Reset
   // at the start of each run's AI step (see shouldStopAIStep).
   const aiFailuresInARowRef = React.useRef(0);
@@ -2581,7 +2582,7 @@ const MapProject = () => {
     runPreviewLimitShownRef.current = false;
     aiLimitRef.current = createAILimit();
     setAIRunNotice(null)
-    setAIRowNotice(null)
+    setAIRowNotices({})
     const selectedRowIndexes = getSelectedRowIndexes(rows)
     const isAutoMatchUnmappedOnly = autoMatchScope === 'unmapped'
     const isAutoMatchAllIncludingApproved = autoMatchScope === 'allIncludingApproved'
@@ -2916,7 +2917,11 @@ const MapProject = () => {
         }
         if(!isRunStopped() && aiLimitRef.current.getRefusal()) {
           const aiRows = aiLimitRef.current.getRows()
-          showAILimit(aiLimitRef.current.getRefusal(), aiRows, {title: t('map_project.ai_rows_without_result', {count: aiRows.length})})
+          showAILimit(aiLimitRef.current.getRefusal(), aiRows, {
+            title: t('map_project.ai_rows_without_result', {count: aiRows.length}),
+            // Only a run that matches changes the approved rows it includes
+            approved: isAIOnly && aiRows.some(index => rowStatuses.reviewed.includes(index)),
+          })
         }
         if(endOfRunNotices.length)
           setAlert({severity: 'warning', message: endOfRunNotices.join(' ')})
@@ -4271,22 +4276,27 @@ const MapProject = () => {
     }
     return false
   }
-  // Shows a refusal that left rows without the AI's result: above the rows, with
-  // the rows behind Details, or in the panel of the one row asked for there. A
-  // run's `title` counts its rows. The refusal's notice gives the line and the
-  // way out when it fits a strip. Any other refusal opens its dialog.
-  const showAILimit = (body, rowIndexes, {title, inPanel = false} = {}) => {
+  // Shows a refusal that left rows without the AI's result, in a strip: above
+  // the rows, with which rows behind Details, or in the panel of the one row
+  // asked for there. A run's `title` counts its rows, and the rest is the
+  // refusal's notice. A refusal whose notice doesn't fit a strip, or that has
+  // none, opens its dialog, once a run. `approved`: some rows are approved, so
+  // only Selected rows takes them all.
+  const showAILimit = (body, rowIndexes, {title, approved = false, inPanel = false} = {}) => {
     const { notice } = toLimitRefusal(body)
-    const fits = fitsStrip(notice)
-    if(fits || title) {
-      const strip = {...(fits ? notice : {tone: 'warning'}), ...(title ? {title} : {}), dismissible: true}
-      if(inPanel)
-        setAIRowNotice({notice: strip, rowIndex: rowIndexes[0]})
-      else
-        setAIRunNotice({notice: strip, details: t('map_project.ai_rows_without_result_details', {rows: formatRowNumbers(rowIndexes)})})
+    if(!fitsStrip(notice)) {
+      if(!title || !runPreviewLimitShownRef.current)
+        showLimitRefusal(body, 'ai')
+      return
     }
-    if(!fits)
-      showLimitRefusal(body, 'ai')
+    const strip = {...notice, ...(title ? {title} : {}), dismissible: true}
+    if(inPanel)
+      setAIRowNotices(prev => ({...prev, [rowIndexes[0]]: strip}))
+    else
+      setAIRunNotice({notice: strip, details: t('map_project.ai_rows_without_result_details', {
+        rows: formatRowNumbers(rowIndexes, {maxRanges: Infinity}),
+        scope: t(approved ? 'map_project.auto_match_scope_selected' : 'map_project.auto_match_scope_unmapped_proposed'),
+      })})
   }
 
   // Opens the at-limit dialog for a preview 403. During a bulk run it opens
@@ -6328,7 +6338,7 @@ const MapProject = () => {
       }
       if(!isBulk) {
         GAService.recordActionEvent('MapProject', 'ai_assistant_run', undefined, { mode: 'single' })
-        setAIRowNotice(null)
+        closeAIRowNotice(__index)
       }
       markRecommend(0)
       let rowData = prepareRow(__row, true, true)
@@ -7205,8 +7215,8 @@ const MapProject = () => {
                     />
                 }
                 {
-                  decisionTab === 'candidates' && isSplitView && aiRowNotice?.rowIndex === rowIndex &&
-                    <LimitNotice size='strip' notice={aiRowNotice.notice} onDismiss={() => setAIRowNotice(null)} sx={{clear: 'both'}} />
+                  decisionTab === 'candidates' && isSplitView && aiRowNotices[rowIndex] &&
+                    <LimitNotice size='strip' notice={aiRowNotices[rowIndex]} onDismiss={() => closeAIRowNotice(rowIndex)} sx={{clear: 'both'}} />
                 }
                 {
                   decisionTab === 'candidates' && isSplitView &&
