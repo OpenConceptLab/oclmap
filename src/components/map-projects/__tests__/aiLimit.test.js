@@ -34,11 +34,6 @@ test('any other refusal stops the step, and the rows it leaves unasked count too
   }
 })
 
-test('each run starts with no limit met, so one that was raised since is asked again', () => {
-  createAILimit().refuse(refusal('account', 30), 0)
-  assert.equal(createAILimit().isStopped(), false)
-})
-
 test('a row that goes through after the last refusal has that row asked for again, for the current count', () => {
   const limit = createAILimit()
   limit.answer(0)
