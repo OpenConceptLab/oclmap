@@ -7,9 +7,7 @@ const SigninRedirect = props => {
     const returnTo = queryParams.get('returnTo')
     if(queryParams.get('switch') === 'true') {
       // Someone else is signed in, and Keycloak would sign them in again: sign
-      // them out first. The kept id_token can be the last person's, so a new one
-      // is asked for, and the sign-in after it comes back to this tab's address.
-      localStorage.removeItem('id_token')
+      // them out first. The sign-in after it comes back to this tab's address.
       window.history.replaceState(null, '', returnTo)
       logoutUser(true, true)
     } else

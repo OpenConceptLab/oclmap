@@ -9,17 +9,21 @@ const settle = async () => { for(let i = 0; i < 20; i++) await Promise.resolve()
 
 // A page signed in as Sam with token t1, and an API that knows who each live token belongs to.
 const setUp = ({live = {}, renewed = null, hasWork = true} = {}) => {
-  const world = {token: 't1', live, renewed, hasWork, sent: [], reads: [], renewals: 0, kept: []}
+  const world = {token: 't1', live, renewed, hasWork, sent: [], reads: [], renewals: 0, kept: [], others: []}
   world.wait = createSignInWait({
     getToken: () => world.token,
     getUser: () => SAM,
     readUser: async token => {
       world.reads.push(token)
-      if(!world.live[token])
+      const user = world.live[token]
+      if(world.slowReads)
+        await new Promise(resolve => { world.answerReads = () => { world.slowReads = false; resolve() } })
+      if(!user)
         throw refusal(401)
-      return world.live[token]
+      return user
     },
     renew: async () => { world.renewals += 1; return world.renewed },
+    keepOtherSession: tokens => world.others.push(tokens.id_token),
     keepSignIn: (tokens, user) => { world.kept.push(user.uuid); if(tokens) world.token = tokens.access_token },
   })
   world.letPageGo = world.wait.keepPageWhile(() => world.hasWork)
@@ -33,9 +37,9 @@ const setUp = ({live = {}, renewed = null, hasWork = true} = {}) => {
     world.worked.push(request.id)
     return {status: 200, data: request.id}
   }
-  world.send = (id, token, headers = {}) => {
+  world.send = (id, token, headers = {}, isCancelled = undefined) => {
     const auth = token === false ? undefined : token || world.token
-    return world.wait.send(world.post, {id, headers: {...headers, ...(auth ? {Authorization: `Token ${auth}`} : {})}}, token)
+    return world.wait.send(world.post, {id, headers: {...headers, ...(auth ? {Authorization: `Token ${auth}`} : {})}}, token, isCancelled)
   }
   return world
 }
@@ -269,4 +273,106 @@ test('signed out in another tab during the renewal: what was ended on purpose is
   answer({access_token: 't2', id_token: 'i2'})
   await settle()
   assert.deepEqual([world.kept, world.token, world.wait.getState().asking], [[], undefined, true])
+})
+
+test('a stopped run\'s row doesn\'t go when the sign-in is back, whether it was turned down or never sent', async () => {
+  const world = setUp()
+  let stopped = false
+  const first = world.send('row 1', undefined, {}, () => stopped)
+  await settle()
+  const later = world.send('row 2', undefined, {}, () => stopped)
+  const save = world.send('save')
+  stopped = true
+  world.live.t2 = SAM
+  world.token = 't2'
+  const rejected = [assert.rejects(first, error => error.cancelled === true), assert.rejects(later, error => error.cancelled === true)]
+  await world.wait.signedInElsewhere()
+  await Promise.all(rejected)
+  assert.equal((await save).data, 'save')
+  assert.deepEqual(world.worked, ['save'])
+})
+
+test('a stopped run\'s row that needn\'t wait goes as before', async () => {
+  const world = setUp({live: {t1: SAM}})
+  assert.equal((await world.send('row 1', undefined, {}, () => true)).data, 'row 1')
+})
+
+test('requests to other services wait too, and go with their own key', async () => {
+  const world = setUp({live: {custom: SAM}})
+  world.send('row 1')
+  await settle()
+  const custom = world.send('custom match', 'custom')
+  const open = world.wait.send(async request => { world.sent.push(`${request.id} no token`); return {data: request.id} }, {id: 'open match', headers: {}}, false)
+  await settle()
+  assert.deepEqual(world.sent, ['row 1 t1'])
+  world.live.t2 = SAM
+  world.token = 't2'
+  await world.wait.signedInElsewhere()
+  assert.deepEqual([(await custom).data, (await open).data], ['custom match', 'open match'])
+  assert.deepEqual(world.sent.slice(1).sort(), ['custom match custom', 'open match no token', 'row 1 t2'])
+})
+
+test('a token that changes while the last one is checked is checked itself', async () => {
+  const world = setUp({live: {t1: SAM, t2: {uuid: '8', username: 'alex'}}})
+  let refused = false
+  world.wait.send(async request => {
+    if(!refused) {
+      refused = true
+      throw refusal(401)
+    }
+    return world.post(request)
+  }, {id: 'row 1', headers: {Authorization: 'Token t1'}})
+  world.slowReads = true
+  await settle()
+  world.token = 't2'
+  world.answerReads()
+  await settle()
+  assert.deepEqual([world.worked, world.wait.getState().otherPerson], [[], 'alex'])
+})
+
+test('a request turned down again after one sign-in waits for the next', async () => {
+  const world = setUp()
+  const post = world.post
+  world.post = request => {
+    // The new sign-in ends as the request that waited for it arrives.
+    if(request.headers.Authorization === 'Token t2')
+      world.live = {}
+    return post(request)
+  }
+  const row = world.send('row 1')
+  await settle()
+  world.live = {t2: SAM}
+  world.token = 't2'
+  await world.wait.signedInElsewhere()
+  await settle()
+  assert.deepEqual([world.worked, world.wait.getState().asking], [[], true])
+  world.live = {t3: SAM}
+  world.token = 't3'
+  await world.wait.signedInElsewhere()
+  assert.equal((await row).data, 'row 1')
+  assert.deepEqual([world.sent, world.worked], [['row 1 t1', 'row 1 t2', 'row 1 t3'], ['row 1']])
+})
+
+test('someone else\'s session found by the renewal is kept only to sign them out', async () => {
+  const world = setUp({live: {t2: {uuid: '8', username: 'alex'}}, renewed: {access_token: 't2', id_token: 'i-alex'}})
+  world.send('row 1')
+  await settle()
+  assert.deepEqual([world.others, world.kept, world.token], [['i-alex'], [], 't1'])
+})
+
+test('time spent waiting for a sign-in can be told apart: ready, and how many waits there were', async () => {
+  const world = setUp()
+  await world.wait.ready()
+  assert.equal(world.wait.countWaits(), 0)
+  world.send('row 1')
+  await settle()
+  let ready = false
+  world.wait.ready().then(() => { ready = true })
+  await settle()
+  assert.deepEqual([ready, world.wait.countWaits()], [false, 1])
+  world.live.t2 = SAM
+  world.token = 't2'
+  await world.wait.signedInElsewhere()
+  await settle()
+  assert.equal(ready, true)
 })

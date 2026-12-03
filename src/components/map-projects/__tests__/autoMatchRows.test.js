@@ -279,6 +279,28 @@ test('waitForLookups: gives up after the timeout when a lookup never settles', a
   assert.ok(Date.now() - started < 1000)
 })
 
+test('waitForLookups: time spent waiting for a sign-in doesn\'t count, and the lookup gets its whole time after it', async () => {
+  let waits = 1
+  let signIn
+  const signedIn = new Promise(resolve => { signIn = resolve })
+  const pause = {ready: () => signedIn, countWaits: () => waits}
+  let settleLookup
+  const lookup = new Promise(resolve => { settleLookup = resolve })
+  const outcome = waitForLookups([lookup], 30, new Set(), pause)
+  setTimeout(signIn, 80)
+  setTimeout(settleLookup, 95)
+  assert.equal(await outcome, true)
+
+  // A wait that starts and ends while the time runs: it starts again.
+  const started = Date.now()
+  const stuck = new Set()
+  const never = new Promise(() => {})
+  setTimeout(() => { waits = 2 }, 10)
+  assert.equal(await waitForLookups([never], 40, stuck, {ready: () => Promise.resolve(), countWaits: () => waits}), false)
+  assert.ok(Date.now() - started >= 75)
+  assert.equal(stuck.has(never), true)
+})
+
 test('waitForLookups: a rejected lookup counts as settled', async () => {
   assert.equal(await waitForLookups([Promise.reject(new Error('x'))], 1000), true)
 })

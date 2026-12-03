@@ -106,9 +106,6 @@ export const getAPIURL = () => {
   return get(savedConfigs, 'url') || window.API_URL || process.env.API_URL;
 }
 
-// The services that take the signed-in person's token.
-export const getServiceURLs = () => [getAPIURL(), window.AI_ASSISTANT_API_URL || process.env.AI_ASSISTANT_API_URL]
-
 export const toFullAPIURL = uri => getAPIURL() + uri;
 
 export const toRelativeURL = url => url.replace(getAPIURL(), '');
@@ -692,11 +689,17 @@ const storeTokens = tokens => {
 }
 
 // With work to lose, the page waits for the sign-in here instead (OpenConceptLab/ocl_issues#3086).
+// Its own two requests go straight out, as every other one waits for them, and
+// within a time limit.
+const sendNow = request => axios({...request, timeout: 15000}).then(response => response.data)
 export const signInWait = createSignInWait({
   getToken: currentUserToken,
   getUser: getCurrentUser,
-  readUser: token => axios(APIService.user().getRequest('GET', null, token, {}, USER_CACHE_QUERY)).then(response => response.data),
-  renew: () => silentSignIn(exchangeSilentCode).then(tokens => tokens?.id_token ? tokens : null),
+  readUser: token => sendNow(APIService.user().getRequest('GET', null, token, {}, USER_CACHE_QUERY)),
+  renew: () => silentSignIn(
+    body => sendNow(APIService.users().appendToUrl('oidc/code-exchange/').getRequest('POST', body, false, {}))
+  ).then(tokens => tokens?.id_token ? tokens : null),
+  keepOtherSession: tokens => localStorage.setItem('id_token', tokens.id_token),
   keepSignIn: (tokens, user) => {
     if(tokens)
       storeTokens(tokens)

@@ -11,6 +11,7 @@ import { navigate } from '../../common/history'
 
 export const SIGNED_IN_PATH = '/signed-in'
 const SIGN_IN_TAB = 'ocl-sign-in'
+const HIDDEN_TITLE = 'OCL Mapper'
 
 // Where the tab that signs the person in ends up: its work is done. If the
 // browser won't close it, it goes on as any signed-in tab.
@@ -32,9 +33,21 @@ const SignInAgainDialog = () => {
   React.useEffect(() => {
     if(!asking)
       return undefined
-    const title = document.title
-    document.title = 'OCL Mapper'
-    return () => { document.title = title }
+    // The page can still set its title, such as when a save that was under way ends.
+    let title = document.title
+    const hideTitle = () => {
+      if(document.title === HIDDEN_TITLE)
+        return
+      title = document.title
+      document.title = HIDDEN_TITLE
+    }
+    hideTitle()
+    const observer = new MutationObserver(hideTitle)
+    observer.observe(document.querySelector('title'), {childList: true, characterData: true, subtree: true})
+    return () => {
+      observer.disconnect()
+      document.title = title
+    }
   }, [asking])
 
   const onSignIn = () => {
