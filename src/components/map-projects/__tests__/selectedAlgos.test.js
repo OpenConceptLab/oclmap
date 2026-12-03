@@ -91,8 +91,6 @@ test('getAlgosForRelease: a release without semantic search selects nothing', ()
 test('getAlgosForRelease: without a default (chosen, removed, saved or copied), nothing is added', () => {
   const none = []
   assert.equal(getAlgosForRelease(none, SEMANTIC_RELEASE), none)
-  const chosen = [search]
-  assert.equal(getAlgosForRelease(chosen, SEMANTIC_RELEASE), chosen)
 })
 
 test('getAlgosForRelease: a list that already has an algorithm is kept, whatever the default', () => {
