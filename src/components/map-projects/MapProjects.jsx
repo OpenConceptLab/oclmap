@@ -33,6 +33,7 @@ import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 import APIService from '../../services/APIService'
 import { getCurrentUser, getMapperPreview, getNewProjectBlockReason, refreshCurrentUserCapabilitiesCache, refreshCapabilitiesAndAIAssistantUsage } from '../../common/utils'
 
+import { useProjectOwners } from '../common/useOwnerAccess'
 import OwnerIcon from '../common/OwnerIcon'
 import NoResults from '../search/NoResults';
 import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
@@ -72,6 +73,7 @@ const MapProjects = () => {
     refreshCapabilitiesAndAIAssistantUsage({onCapabilities: onChange, onUsage: onChange})
   }, [])
   React.useEffect(() => { refreshMapperQuotaCache() }, [])
+  const projectOwners = useProjectOwners()
   const [newProjectBlock, setNewProjectBlock] = React.useState(null)
   const [checkingNewProject, setCheckingNewProject] = React.useState(false)
   const [loading, setLoading] = React.useState([])
@@ -118,7 +120,8 @@ const MapProjects = () => {
 
   const startNewProject = templateURL => {
     const goToNewProject = () => history.push(templateURL ? `/map-projects/new?templateFrom=${encodeURIComponent(templateURL)}` : '/map-projects/new')
-    const reasonFromCache = () => getNewProjectBlockReason(getMapperPreview())
+    // Until the API's answer is in, the new project's page decides.
+    const reasonFromCache = () => projectOwners === undefined ? null : getNewProjectBlockReason(getMapperPreview(), projectOwners)
     const showBlock = reason => setNewProjectBlock({reason})
 
     const cachedReason = reasonFromCache()
