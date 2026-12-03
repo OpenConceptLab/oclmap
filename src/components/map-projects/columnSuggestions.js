@@ -26,12 +26,12 @@ const CLINICAL_TOKENS = [
 ]
 
 const SUGGESTION_RULES = [
-  {label: 'Name', tokens: ['name', 'term', 'test', ...CLINICAL_TOKENS, 'description']},
+  {label: 'Name', tokens: ['name', 'term', 'test', 'description', ...CLINICAL_TOKENS]},
   {label: 'Synonyms', tokens: ['synonym', 'synonyms']},
   {label: 'Property: SYSTEM', tokens: ['specimen', 'system', 'sample']},
 ]
 
-const tokenize = header => String(header || '').toLowerCase().split(/[\s_-]+/).filter(Boolean)
+const tokenize = header => String(header || '').toLowerCase().split(/[\s_/-]+/).filter(Boolean)
 
 const dropDescribingWords = tokens => {
   const namesRow = !tokens.some(token => ['of', 'at', 'for'].includes(token))

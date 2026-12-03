@@ -54,12 +54,13 @@ test('suggestColumnLabels: a clinical word after of, at or for suggests nothing'
 
 test('suggestColumnLabels: a date column never takes Name from the column that holds names', () => {
   assert.deepEqual(suggestColumnLabels(['Test Date', 'Date of Diagnosis', 'Diagnosis'], BASE), [null, null, 'Name'])
+  assert.deepEqual(suggestColumnLabels(['Test Date/Time', 'Diagnosis'], BASE), [null, 'Name'])
   assert.deepEqual(suggestColumnLabels(['Test Date', 'Diagnosis_Date'], BASE), [null, null])
 })
 
-test('suggestColumnLabels: a name column wins over a clinical one, which wins over a description', () => {
+test('suggestColumnLabels: a clinical word only takes Name when no other header has one of the general words', () => {
   assert.deepEqual(suggestColumnLabels(['Drug', 'Drug Name'], BASE), [null, 'Name'])
-  assert.deepEqual(suggestColumnLabels(['Diagnosis Description', 'Diagnosis'], BASE), [null, 'Name'])
+  assert.deepEqual(suggestColumnLabels(['Diagnosis', 'Diagnosis Description'], BASE), [null, 'Name'])
 })
 
 test('suggestColumnLabels: exact matches are left alone', () => {
