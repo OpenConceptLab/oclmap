@@ -6786,7 +6786,9 @@ const MapProject = () => {
         </Paper>
         {
           (projectNotice || aiRunNotice) && !isConfigFormInline &&
-            <div ref={projectNoticeRef} className='col-xs-12 padding-0' style={{minWidth: '665px'}}>
+            // As wide as what's visible, not as the rows, which scroll sideways on
+            // a narrow screen
+            <div ref={projectNoticeRef} className='col-xs-12 padding-0' style={{position: 'sticky', left: 0, zIndex: 1}}>
               {projectNotice && <LimitNotice size='strip' notice={projectNotice.notice} detail={projectNotice.detail} onDismiss={() => setProjectNotice(null)} />}
               {aiRunNotice && <LimitNotice size='strip' notice={aiRunNotice.notice} details={aiRunNotice.details} onDismiss={() => setAIRunNotice(null)} />}
             </div>
