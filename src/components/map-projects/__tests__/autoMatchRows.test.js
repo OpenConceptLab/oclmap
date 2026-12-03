@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   getPreviewEligibleRowIndexes, getRowsToProcess, spendsMatchQuota, takeRunRows, clearRunRowStatuses, shouldStopAIStep,
   getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, RERANK_LOOKUP_WAIT_MS, AI_LOOKUP_WAIT_MS, isScispacyWarmingUp, RERANK_MAX_IN_FLIGHT,
-  countAIOnlyRows, getAutoMatchBlocker, getAutoMatchAIDefault, getAutoMatchAIOnOpen, canRunAlgorithm
+  countAIOnlyRows, getAutoMatchBlocker, getAutoMatchAIDefault, getAutoMatchAIOnOpen, canRunAlgorithm, getBridgeToLoad
 } from '../autoMatchRows.js'
 import { createLimiter } from '../../../services/capacity.js'
 
@@ -402,6 +402,20 @@ test('canRunAlgorithm: a bridge runs only for a user who can bridge', () => {
     assert.equal(canRunAlgorithm({ type }), false)
     assert.equal(canRunAlgorithm({ type }, { canBridge: true }), true)
   })
+})
+
+test('getBridgeToLoad: a project\'s own bridge loads only for a user still offered it', () => {
+  const saved = { id: 'bridge', type: 'ocl-bridge', target_repo_url: '/orgs/A/sources/Saved/' }
+  const offered = { id: 'bridge', type: 'ocl-bridge', target_repo_url: '/orgs/A/sources/Offered/' }
+  assert.equal(getBridgeToLoad(saved, [{ id: 'search', type: 'ocl-search' }, offered]), saved)
+  assert.equal(getBridgeToLoad(saved, [{ id: 'other', type: 'ocl-bridge' }]), undefined)
+  assert.equal(getBridgeToLoad(saved, []), undefined)
+})
+
+test('getBridgeToLoad: a project without one loads the first bridge the user could add', () => {
+  const offered = [{ id: 'search', type: 'ocl-search' }, { id: 'first', type: 'ocl-ciel-bridge' }, { id: 'second', type: 'ocl-bridge' }]
+  assert.equal(getBridgeToLoad(undefined, offered).id, 'first')
+  assert.equal(getBridgeToLoad(undefined, undefined), undefined)
 })
 
 test('canRunAlgorithm: ScispaCy runs only for a user who can run it', () => {
