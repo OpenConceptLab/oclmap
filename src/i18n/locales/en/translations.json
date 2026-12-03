@@ -399,6 +399,7 @@
     "ai_rows_without_result_one": "{{count}} row has no OCL AI Assistant result",
     "ai_rows_without_result_other": "{{count}} rows have no OCL AI Assistant result",
     "ai_rows_without_result_details": "Input rows: {{rows}}. To finish them later, run AutoMatch on {{scope}} with Retrieve candidates unticked.",
+    "ai_rows_without_result_details_selected": "Input rows: {{rows}}. To finish them later, select them and run AutoMatch on {{scope}} with Retrieve candidates unticked.",
     "auto_match_no_algorithms": "No matching algorithm is configured for this project, so AutoMatch can't retrieve candidates.",
     "auto_match_no_runnable_algorithms": "This project's matching algorithms aren't available to you, so AutoMatch can't retrieve candidates.",
     "auto_match_configure_algorithms": "Configure",

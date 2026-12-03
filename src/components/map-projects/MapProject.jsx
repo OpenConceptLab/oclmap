@@ -4292,7 +4292,7 @@ const MapProject = () => {
   // asked for there. A run's `title` counts its rows, and the rest is the
   // refusal's notice. A refusal whose notice doesn't fit a strip, or that has
   // none, opens its dialog, once a run. `useSelected`: the scope that finishes
-  // them is Selected rows.
+  // them is Selected rows, and the grid may have dropped the selection.
   const showAILimit = (body, rowIndexes, {title, useSelected = false, inPanel = false} = {}) => {
     const { notice } = toLimitRefusal(body)
     if(!fitsStrip(notice)) {
@@ -4304,7 +4304,7 @@ const MapProject = () => {
     if(inPanel)
       setAIRowNotices(prev => ({...prev, [rowIndexes[0]]: strip}))
     else
-      (title ? setAIRunNotice : setAITableNotice)({notice: strip, details: t('map_project.ai_rows_without_result_details', {
+      (title ? setAIRunNotice : setAITableNotice)({notice: strip, details: t(useSelected ? 'map_project.ai_rows_without_result_details_selected' : 'map_project.ai_rows_without_result_details', {
         rows: formatRowNumbers(rowIndexes, {maxRanges: Infinity}),
         scope: t(useSelected ? 'map_project.auto_match_scope_selected' : 'map_project.auto_match_scope_unmapped_proposed'),
       })})
