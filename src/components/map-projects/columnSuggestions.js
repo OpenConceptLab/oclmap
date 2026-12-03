@@ -15,7 +15,6 @@
  */
 
 const CODE_TOKENS = ['code', 'codes', 'id', 'ids', 'uuid', 'identifier']
-const DATE_TOKENS = ['date', 'dates', 'datetime']
 
 // These say what the row is only as the header's last word, and not after "of",
 // "at" or "for": "Primary diagnosis" holds names, "Diagnosis code" and "Age at
@@ -31,7 +30,7 @@ const SUGGESTION_RULES = [
   {label: 'Property: SYSTEM', tokens: ['specimen', 'system', 'sample']},
 ]
 
-const tokenize = header => String(header || '').toLowerCase().split(/[\s_/-]+/).filter(Boolean)
+const tokenize = header => String(header || '').toLowerCase().split(/[\s_-]+/).filter(Boolean)
 
 const dropDescribingWords = tokens => {
   const namesRow = !tokens.some(token => ['of', 'at', 'for'].includes(token))
@@ -39,7 +38,7 @@ const dropDescribingWords = tokens => {
 }
 
 export const isCodeLikeHeader = header => tokenize(header).some(token => CODE_TOKENS.includes(token))
-const isDateHeader = header => tokenize(header).some(token => DATE_TOKENS.includes(token))
+const isDateHeader = header => /(^|[^a-z])date(s|time)?([^a-z]|$)/i.test(header || '')
 
 /**
  * Returns one suggested label per header, aligned with `headers`, or null
