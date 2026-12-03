@@ -6573,7 +6573,8 @@ const MapProject = () => {
       copyBlockPendingRef.current = true
       fetchNewProjectNotice(blockReason, i18n.language).then(notice => {
         copyBlockPendingRef.current = false
-        setPreviewLimit({errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason], notice})
+        // a refusal shown meanwhile stays
+        setPreviewLimit(shown => shown || {errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason], notice})
       })
       return
     }
