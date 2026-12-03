@@ -323,7 +323,7 @@
     "preview_splash_subhead": "The OCL Mapper takes a spreadsheet of local clinical terms and proposes standard-terminology matches, ranked, with the evidence for each one.",
     "preview_splash_sign_in_cta": "Sign in and start mapping",
     "preview_splash_register_cta": "Create a free account",
-    "preview_quota_chip": "Preview: {{limit}} rows per project",
+    "preview_quota_chip": "{{limit}} rows per project",
     "preview_quota_tooltip_title": "Your Mapper preview (one-time allowance)",
     "preview_quota_projects": "Projects",
     "preview_quota_rows": "Rows per project",

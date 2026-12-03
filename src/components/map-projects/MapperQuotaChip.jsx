@@ -83,7 +83,7 @@ const MapperQuotaChip = ({size = 'small', projectId, user}) => {
         size={size}
         variant='outlined'
         color={atLimit ? 'error' : (nearLimit ? 'warning' : 'default')}
-        label={t('map_project.preview_quota_chip', {limit: rowsPerProject.limit})}
+        label={t('map_project.preview_quota_chip', {limit: rowsPerProject.limit?.toLocaleString()})}
       />
     </Tooltip>
   )

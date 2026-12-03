@@ -316,7 +316,7 @@
     "preview_splash_subhead": "OCL Mapper 读取本地临床术语表，提出经过排序的标准术语匹配建议，并附带每条建议的依据。",
     "preview_splash_sign_in_cta": "登录并开始映射",
     "preview_splash_register_cta": "创建免费账户",
-    "preview_quota_chip": "预览：每个项目 {{limit}} 行",
+    "preview_quota_chip": "每个项目 {{limit}} 行",
     "preview_quota_tooltip_title": "你的 Mapper 预览额度（一次性配额）",
     "preview_quota_projects": "项目",
     "preview_quota_rows": "每个项目的行数",

@@ -304,7 +304,7 @@
     "preview_splash_subhead": "El Mapper de OCL toma una hoja de cálculo de términos clínicos locales y propone coincidencias con terminologías estándar, clasificadas, con la evidencia de cada una.",
     "preview_splash_sign_in_cta": "Iniciar sesión y empezar a mapear",
     "preview_splash_register_cta": "Crear una cuenta gratuita",
-    "preview_quota_chip": "Vista previa: {{limit}} filas por proyecto",
+    "preview_quota_chip": "{{limit}} filas por proyecto",
     "preview_quota_tooltip_title": "Tu vista previa del Mapper (asignación única)",
     "preview_quota_projects": "Proyectos",
     "preview_quota_rows": "Filas por proyecto",
