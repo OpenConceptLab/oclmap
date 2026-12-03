@@ -27,7 +27,7 @@ const setUp = ({live = {}, renewed = null, hasWork = true} = {}) => {
     keepSignIn: (tokens, user) => { world.kept.push(user.uuid); if(tokens) world.token = tokens.access_token },
   })
   world.letPageGo = world.wait.keepPageWhile(() => world.hasWork)
-  // What the API and the OCL AI Assistant do: a dead token is refused before any work or charge.
+  // What the API and the OCL AI Assistant do: a dead token is refused before any work.
   world.worked = []
   world.post = async request => {
     const token = request.headers.Authorization?.replace('Token ', '')
@@ -400,4 +400,20 @@ test('checkSignIn: work that began during another check of the sign-in waits for
   const ended = setUp()
   await ended.wait.checkSignIn()
   assert.equal(ended.wait.getState().asking, true)
+})
+
+test('someone else who signs in just as the page goes on: nothing goes as them', async () => {
+  const world = setUp()
+  const row = world.send('row 1')
+  await settle()
+  world.live = {t2: SAM, t3: {uuid: '8', username: 'alex'}}
+  world.token = 't2'
+  const unsubscribe = world.wait.subscribe(() => { world.token = 't3' })
+  await world.wait.signedInElsewhere()
+  unsubscribe()
+  await settle()
+  assert.deepEqual([world.worked, world.wait.getState().otherPerson], [[], 'alex'])
+  world.token = 't2'
+  await world.wait.signedInElsewhere()
+  assert.equal((await row).data, 'row 1')
 })

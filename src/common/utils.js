@@ -16,6 +16,7 @@ import {
 import axios from 'axios';
 import APIService from '../services/APIService';
 import GAService from '../services/GAService';
+import { requestWithCapacityRetry } from '../services/capacity'
 import { ensureIdToken, prepareSignOut, settleForcedSignOut, renewSessionSilently, silentSignIn } from './ssoSession';
 import { createSignInWait } from './signInWait';
 import { SERVER_CONFIGS } from './serverConfigs';
@@ -674,8 +675,14 @@ const exchangeSilentCode = body => APIService.users().appendToUrl('oidc/code-exc
 
 // Several requests can be turned down at once; the first one decides, so later ones can't undo its sign-out.
 let signingOut = null
-export const logoutUser = (...args) => {
-  signingOut = signingOut || ensureIdToken(exchangeSilentCode).then(() => signOutUser(...args)).catch(error => {
+// staysInstead: asked once nothing is left to wait for; true when the page must stay after all.
+export const logoutUser = (redirectToLogin, forced, staysInstead = () => false) => {
+  signingOut = signingOut || ensureIdToken(exchangeSilentCode).then(() => {
+    if(!staysInstead())
+      return signOutUser(redirectToLogin, forced)
+    signingOut = null
+    return undefined
+  }).catch(error => {
     signingOut = null
     throw error
   })
@@ -693,13 +700,16 @@ const storeTokens = tokens => {
 // With work to lose, the page waits for the sign-in here instead (OpenConceptLab/ocl_issues#3086).
 // Its own two requests go straight out, as every other one waits for them, and
 // within a time limit.
-const sendNow = request => axios({...request, timeout: 15000}).then(response => response.data)
+const sendNow = request => axios({...request, timeout: 15000})
 export const signInWait = createSignInWait({
   getToken: () => localStorage.token,
   getUser: getCurrentUser,
-  readUser: token => sendNow(APIService.user().getRequest('GET', null, token, {}, USER_CACHE_QUERY)),
+  // Tried once more after a network or gateway error: nobody may be there to sign in again.
+  readUser: token => requestWithCapacityRetry(
+    () => sendNow(APIService.user().getRequest('GET', null, token, {}, USER_CACHE_QUERY)), {maxRetries: 1, maxWaitMs: 15000}
+  ).then(({ ok, response, error }) => ok ? response.data : Promise.reject(error)),
   renew: () => silentSignIn(
-    body => sendNow(APIService.users().appendToUrl('oidc/code-exchange/').getRequest('POST', body, false, {}))
+    body => sendNow(APIService.users().appendToUrl('oidc/code-exchange/').getRequest('POST', body, false, {})).then(response => response.data)
   ).then(tokens => tokens?.id_token ? tokens : null),
   keepOtherSession: tokens => localStorage.setItem('id_token', tokens.id_token),
   keepSignIn: (tokens, user) => {
@@ -725,7 +735,7 @@ export const renewOrSignOut = () => {
     if(stayForNewWork())
       return undefined
     if(!tokens?.id_token)
-      return logoutUser(true, true)
+      return logoutUser(true, true, stayForNewWork)
     localStorage.removeItem('server_configs')
     storeTokens(tokens)
     const reload = () => stayForNewWork() || window.location.reload()

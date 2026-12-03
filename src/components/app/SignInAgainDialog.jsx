@@ -7,6 +7,7 @@ import DialogActions from '@mui/material/DialogActions'
 import Typography from '@mui/material/Typography'
 import Button from '@mui/material/Button'
 import { signInWait } from '../../common/utils'
+import { allowPersonSwitch, takePersonSwitch } from '../../common/ssoSession'
 import { navigate } from '../../common/history'
 
 export const SIGNED_IN_PATH = '/signed-in'
@@ -51,9 +52,13 @@ const SignInAgainDialog = () => {
   }, [asking])
 
   const onSignIn = () => {
-    const tab = window.open(`/signin?returnTo=${SIGNED_IN_PATH}${otherPerson ? '&switch=true' : ''}`, SIGN_IN_TAB)
-    if(!tab)
+    if(otherPerson)
+      allowPersonSwitch()
+    const tab = window.open(`/signin?returnTo=${SIGNED_IN_PATH}`, SIGN_IN_TAB)
+    if(!tab) {
+      takePersonSwitch()
       return
+    }
     // That tab must not start with a sign-in that doesn't work, or isn't this person's.
     localStorage.removeItem('token')
     tab.focus()

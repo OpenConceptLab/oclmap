@@ -5,7 +5,7 @@
 // it.
 //
 // Sending a request again is safe because only a 401 is: the API and the OCL AI
-// Assistant check the sign-in before they do or charge anything.
+// Assistant check the sign-in before they do anything.
 
 const IDLE = {asking: false, person: null, otherPerson: null}
 
@@ -56,10 +56,10 @@ export const createSignInWait = ({getToken, getUser, readUser, renew, keepOtherS
 
   const ask = otherUser => setState({asking: true, person: person?.username || null, otherPerson: otherUser?.username || null})
 
-  const goOn = () => {
+  const goOn = token => {
     const { end } = wait
     wait = null
-    addOwnToken(getToken())
+    addOwnToken(token)
     if(state.asking)
       setState(IDLE)
     end()
@@ -88,7 +88,7 @@ export const createSignInWait = ({getToken, getUser, readUser, renew, keepOtherS
       return ask(user)
     }
     keepSignIn(tokens, user)
-    return goOn()
+    return goOn(tokens?.access_token || token)
   }
 
   const keepsPage = () => Boolean(wait) || [...checks].some(check => check())
@@ -129,13 +129,16 @@ export const createSignInWait = ({getToken, getUser, readUser, renew, keepOtherS
       const isSession = token !== false && (!token || token === getToken() || ownTokens.has(token))
       // Another tab may have signed out, or in as someone else: nothing goes as
       // nobody or as them.
-      if(isSession && !wait && !ownTokens.has(getToken()) && keepsPage())
-        recover()
+      const isOthers = () => isSession && !ownTokens.has(getToken()) && keepsPage()
+      let waited = false
       let refused = null
       for(;;) {
-        const waited = Boolean(wait)
-        while(wait)
+        while(wait || isOthers()) {
+          waited = true
+          if(!wait)
+            recover()
           await wait.promise
+        }
         if((waited || refused) && isCancelled())
           throw Object.assign(new Error('Stopped'), {cancelled: true})
         // The same sign-in still works: the refusal is about something else.
@@ -150,7 +153,7 @@ export const createSignInWait = ({getToken, getUser, readUser, renew, keepOtherS
           if(error?.response?.status !== 401 || !keepsPage())
             throw error
           refused = {error, token: sent}
-          if(!wait && (sent === getToken() || !ownTokens.has(getToken())))
+          if(!wait && sent === getToken())
             recover()
         }
       }
