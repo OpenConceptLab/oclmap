@@ -2577,7 +2577,7 @@ const MapProject = () => {
   }
 
 
-  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows }) => {
+  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows, aiUnavailable }) => {
     abortRef.current = false;
     matchQuotaStopRef.current = null;
     rerankQuotaStopRef.current = null;
@@ -2791,6 +2791,7 @@ const MapProject = () => {
       action: 'auto_match_started',
       extras: {
         sub_actions: subActions,
+        ...(aiUnavailable ? {ai_unavailable: true} : {}),
         ...selectedRowsLogExtras,
         ...(inAIAssistantGroup && autoRunAIAnalysis ? {
           ai_assistant: {
@@ -3386,7 +3387,8 @@ const MapProject = () => {
     }
   }
 
-  const onGetCandidatesSubmit = (event, selectedAlgos) => {
+  // aiUnavailable: the dialog had the OCL AI Assistant off, so the user had no say
+  const onGetCandidatesSubmit = (event, selectedAlgos, {aiUnavailable = false} = {}) => {
     event.stopPropagation()
     event.preventDefault()
     // Not on a read-only project, from a dialog opened before it turned
@@ -3413,7 +3415,7 @@ const MapProject = () => {
       setScispacyCandidatesStartedAt(null)
       setScispacyCandidatesEndedAt(null)
       setLoadingMatches(true)
-      getRowsResults(data, selectedAlgos, run)
+      getRowsResults(data, selectedAlgos, {...run, aiUnavailable})
     } else {
       setAlert({message: t('map_project.no_valid_columns_for_matching')})
       setTimeout(() => setAlert(false), 10000)

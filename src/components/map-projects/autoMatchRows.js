@@ -98,11 +98,10 @@ export const getAutoMatchBlocker = ({
 }
 
 // Whether the OCL AI Assistant starts ticked on the project's AutoMatch
-// (OpenConceptLab/ocl_online#465): as on the project's last run, or
-// firstRunDefault when it has never been auto-matched. projectLogs is newest
-// first.
+// (OpenConceptLab/ocl_online#465): as on the project's last run that could use
+// it, or firstRunDefault when there's none. projectLogs is newest first.
 export const getAutoMatchAIDefault = (projectLogs, firstRunDefault) => {
-  const lastRun = (projectLogs || []).find(log => log?.action === 'auto_match_started')
+  const lastRun = (projectLogs || []).find(log => log?.action === 'auto_match_started' && !log.extras?.ai_unavailable)
   if(!lastRun)
     return Boolean(firstRunDefault)
   return (lastRun.extras?.sub_actions || []).includes('with_ai_analysis')

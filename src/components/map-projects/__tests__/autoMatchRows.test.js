@@ -378,6 +378,14 @@ test('getAutoMatchBlocker: AI rows don\'t matter to a run that retrieves candida
   assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, runAI: true, aiRowsToAnalyse: 0 }), null)
 })
 
+test('getAutoMatchAIDefault: a run that couldn\'t use the OCL AI Assistant says nothing about the next one', () => {
+  const run = (subActions, extras) => ({ action: 'auto_match_started', extras: { sub_actions: subActions, ...extras } })
+  const without = run(['ocl-search'], { ai_unavailable: true })
+  assert.equal(getAutoMatchAIDefault([without, run(['with_ai_analysis'])], false), true)
+  assert.equal(getAutoMatchAIDefault([without, run(['ocl-search'])], true), false)
+  assert.equal(getAutoMatchAIDefault([without], true), true)
+})
+
 test('getAutoMatchAIDefault: a project that was never auto-matched takes the first-run default', () => {
   assert.equal(getAutoMatchAIDefault([], true), true)
   assert.equal(getAutoMatchAIDefault(undefined, true), true)

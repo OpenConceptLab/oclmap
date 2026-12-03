@@ -395,7 +395,7 @@ const AutoMatchDialog = ({
               endIcon={<DoubleArrowIcon />}
               disabled={isDisabled}
               aria-describedby={targetRepoStatusId}
-              onClick={event => onSubmit(event, retrieveCandidates ? map(runnableAlgos, val => val?.id) : [])}
+              onClick={event => onSubmit(event, retrieveCandidates ? map(runnableAlgos, val => val?.id) : [], {aiUnavailable})}
             >
               {t('common.submit')}
             </Button>
