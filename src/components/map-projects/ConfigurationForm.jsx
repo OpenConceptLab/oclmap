@@ -125,6 +125,7 @@ const ConfigurationForm = ({ project, handleFileUpload, file, owner, setOwner, n
     canUseCustomAlgorithms,
   })
   const hasAccessErrors = accessErrors.length > 0
+  const isFileLocked = Boolean(locked || isOwnerPending || (project?.id && project.input_file_name))
   // While the project is new, any line the API sends about the projects
   // the chosen owner has (OpenConceptLab/ocl_online#700).
   const projectsNote = useCapabilityNote('mapper.projects', owner, !project?.id)
@@ -219,7 +220,7 @@ const ConfigurationForm = ({ project, handleFileUpload, file, owner, setOwner, n
         sx={{textTransform: 'none', marginTop: '12px', width: '100%'}}
         startIcon={<JoinRightIcon />}
         endIcon={<UploadIcon />}
-        disabled={locked || isOwnerPending || Boolean(project?.id && project.input_file_name)}
+        disabled={isFileLocked}
       >
         {
           file?.name ? file.name : t('map_project.upload_file')
@@ -227,6 +228,7 @@ const ConfigurationForm = ({ project, handleFileUpload, file, owner, setOwner, n
         <VisuallyHiddenInput
           type="file"
           accept=".xlsx, .xls, .csv"
+          disabled={isFileLocked}
           onChange={handleFileUpload}
         />
       </Button>

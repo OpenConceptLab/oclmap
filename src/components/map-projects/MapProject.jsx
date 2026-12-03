@@ -4031,7 +4031,8 @@ const MapProject = () => {
   }
 
   const previewEligibleRowIndexes = React.useMemo(
-    () => getPreviewEligibleRowIndexes(data, mapperPreview),
+    // until the owner's answer is in, none is left out: the selection keeps its rows
+    () => isOwnerPending ? null : getPreviewEligibleRowIndexes(data, mapperPreview),
     [data, mapperQuotaCacheVersion, ownerAccess]
   )
   const previewEligibleRowIndexSet = React.useMemo(
@@ -6555,7 +6556,7 @@ const MapProject = () => {
       canScispacy={canScispacy}
       projectOwners={projectOwners}
       // only creating one needs the permission
-      canUseOrgProjects={Boolean(project?.id) || mapperPreview.hasOrgProjects || isOwnerPending}
+      canUseOrgProjects={Boolean(project?.id) || (projectOwners?.[owner]?.available ?? (isOwnerPending || mapperPreview.hasOrgProjects))}
       isOwnerPending={isOwnerPending}
       canUseCustomAlgorithms={mapperPreview.hasCustomAlgorithms}
       scispacyEnabled={scispacyEnabled}
@@ -6588,7 +6589,8 @@ const MapProject = () => {
   const onCopyClick = event => {
     event.preventDefault()
     event.stopPropagation()
-    const blockReason = getNewProjectBlockReason(getMapperPreview(), projectOwners)
+    // until the API's answer is in, the new project's page decides
+    const blockReason = projectOwners === undefined ? null : getNewProjectBlockReason(getMapperPreview(), projectOwners)
     if(blockReason) {
       setPreviewLimit({errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason]})
       return
@@ -6633,7 +6635,7 @@ const MapProject = () => {
         })()
       }
       {
-        (loadingProject || (params.projectId && isOwnerPending)) &&
+        (loadingProject || (isOwnerPending && (params.projectId || data))) &&
           <LoaderDialog open message={t('map_project.loading_project')}/>
       }
       <Split
