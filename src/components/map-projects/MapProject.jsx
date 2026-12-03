@@ -3392,7 +3392,11 @@ const MapProject = () => {
   const getAutoMatchRunRows = (rows, selectedAlgos) => {
     const algos = filter(runnableAlgos, algo => selectedAlgos.includes(algo.id))
     const scopeRows = getRowsToProcess(rows, rowStatuses, autoMatchScope, getSelectedRowIndexes(rows), getPreviewEligibleRowIndexes(rows, mapperPreview))
-    const maxRows = getMaxRunRows({matchAlgorithmCount: filter(algos, algo => spendsMatchQuota(algo, {canBridge})).length, user})
+    const maxRows = getMaxRunRows({
+      matchAlgorithmCount: filter(algos, algo => spendsMatchQuota(algo, {canBridge})).length,
+      // read again: another tab may have used some since this one last rendered
+      user: withOwnerAccess(getCurrentUser(), ownerAccess, Boolean(params.projectId))
+    })
     const firstRows = takeRunRows(scopeRows, maxRows)
     const isAIOnly = !algos.length && Boolean(inAIAssistantGroup && autoRunAIAnalysis)
     return {
