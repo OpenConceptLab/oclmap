@@ -3351,7 +3351,7 @@ const MapProject = () => {
         applied: autoMatchAIDefaultAppliedRef.current,
         logsLoaded: projectLogsLoaderRef.current.isLoaded(),
         projectLogs: projectLogsRef.current,
-        aiOnByDefault: aiOnByDefault({aiAssistant}),
+        aiOnByDefault: aiOnByDefault(),
       })
       autoMatchAIDefaultAppliedRef.current = applied
       setAutoRunAIAnalysis(runAI)
