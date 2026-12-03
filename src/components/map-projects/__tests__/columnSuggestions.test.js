@@ -46,6 +46,17 @@ test('suggestColumnLabels: a clinical word that only describes another one sugge
   headers.forEach(header => assert.deepEqual(suggestColumnLabels([header], BASE), [null], header))
 })
 
+test('suggestColumnLabels: a clinical word after of, at or for suggests nothing', () => {
+  const headers = ['Year of diagnosis', 'Age at Diagnosis', 'Reason for procedure', 'Number of drugs']
+  assert.deepEqual(suggestColumnLabels(headers, BASE), headers.map(() => null))
+  assert.deepEqual(suggestColumnLabels(['Description of diagnosis'], BASE), ['Name'])
+})
+
+test('suggestColumnLabels: a date column never takes Name from the column that holds names', () => {
+  assert.deepEqual(suggestColumnLabels(['Test Date', 'Date of Diagnosis', 'Diagnosis'], BASE), [null, null, 'Name'])
+  assert.deepEqual(suggestColumnLabels(['Test Date', 'Diagnosis_Date'], BASE), [null, null])
+})
+
 test('suggestColumnLabels: a name column wins over a clinical one, which wins over a description', () => {
   assert.deepEqual(suggestColumnLabels(['Drug', 'Drug Name'], BASE), [null, 'Name'])
   assert.deepEqual(suggestColumnLabels(['Diagnosis Description', 'Diagnosis'], BASE), [null, 'Name'])

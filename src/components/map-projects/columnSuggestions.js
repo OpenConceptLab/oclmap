@@ -15,10 +15,11 @@
  */
 
 const CODE_TOKENS = ['code', 'codes', 'id', 'ids', 'uuid', 'identifier']
+const DATE_TOKENS = ['date', 'dates', 'datetime']
 
-// These say what the row is only as the header's last word: "Primary
-// diagnosis" holds names, "Diagnosis Date" doesn't
-// (OpenConceptLab/ocl_online#841).
+// These say what the row is only as the header's last word, and not after "of",
+// "at" or "for": "Primary diagnosis" holds names, "Diagnosis code" and "Age at
+// diagnosis" don't (OpenConceptLab/ocl_online#841).
 const CLINICAL_TOKENS = [
   'diagnosis', 'diagnoses', 'condition', 'conditions', 'procedure', 'procedures',
   'drug', 'drugs', 'medication', 'medications'
@@ -32,9 +33,13 @@ const SUGGESTION_RULES = [
 
 const tokenize = header => String(header || '').toLowerCase().split(/[\s_-]+/).filter(Boolean)
 
-const dropDescribingWords = tokens => tokens.filter((token, idx) => idx === tokens.length - 1 || !CLINICAL_TOKENS.includes(token))
+const dropDescribingWords = tokens => {
+  const namesRow = !tokens.some(token => ['of', 'at', 'for'].includes(token))
+  return tokens.filter((token, idx) => !CLINICAL_TOKENS.includes(token) || (namesRow && idx === tokens.length - 1))
+}
 
 export const isCodeLikeHeader = header => tokenize(header).some(token => CODE_TOKENS.includes(token))
+const isDateHeader = header => tokenize(header).some(token => DATE_TOKENS.includes(token))
 
 /**
  * Returns one suggested label per header, aligned with `headers`, or null
@@ -58,7 +63,7 @@ export const suggestColumnLabels = (headers, validColumns, reserved = []) => {
 
   const matches = headers.map((header, idx) => {
     const alreadyRecognised = String(header || '').toLowerCase().includes('class')
-    if(isExact(header) || alreadyRecognised || isCodeLikeHeader(header))
+    if(isExact(header) || alreadyRecognised || isCodeLikeHeader(header) || isDateHeader(header))
       return null
 
     const tokens = dropDescribingWords(tokenize(header))
@@ -67,7 +72,7 @@ export const suggestColumnLabels = (headers, validColumns, reserved = []) => {
   })
 
   // A field goes to the column with its strongest word ("name" before "test"),
-  // then the first such column, so "Test Name" wins over an earlier "Test Date".
+  // then the first such column, so "Test Name" wins over an earlier "Test".
   const suggestions = headers.map(() => null)
   matches.filter(Boolean).sort((a, b) => a.rank - b.rank || a.idx - b.idx).forEach(({idx, rule}) => {
     const target = findValid(rule.label)
