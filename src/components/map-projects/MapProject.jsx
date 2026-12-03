@@ -73,7 +73,7 @@ import APIService, { getThrottlingDetails, isTransientNetworkError, retryWithBac
 import { matchToken, lookupTokenFor, needsSessionToken, needsSessionLookupToken, withoutTokens, withSavedTokenURL, withoutLocalKeys, isAbsoluteURL } from '../../services/tokenScope'
 import { buildAttributionHeaders, buildConfigSnapshot, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
 import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
-import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, signInWait } from '../../common/utils';
+import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, isLoggedIn, signInWait } from '../../common/utils';
 import { withoutAIAssistantUsage } from '../../common/aiAssistantUsage';
 import { WHITE, SURFACE_COLORS, TEXT_GRAY } from '../../common/colors';
 
@@ -474,7 +474,7 @@ const MapProject = () => {
   const saveNowOnLeave = () => saveOnLeave({
     scheduler: autosaveSchedulerRef.current,
     inFlightSave: inFlightSaveRef.current,
-    save: (reasons, {after}) => currentUserToken() && onSaveRef.current({source: 'auto', closeConfigure: false, reasons, leaving: true, after})
+    save: (reasons, {after}) => isLoggedIn() && onSaveRef.current({source: 'auto', closeConfigure: false, reasons, leaving: true, after})
   })
 
   // Leaving stops a run at once, not gracefully: its record closes now and
@@ -2239,7 +2239,7 @@ const MapProject = () => {
       // (ocl_issues#2849).
       const isStopped = getRunStopCheck()
       const request = requestWithCapacityRetry(
-        () => APIService.new().overrideURL(project.url).appendToUrl('auto-match-runs/').request('POST', body, null, {handlesThrottle: true, timeout: LIGHT_REQUEST_TIMEOUT_MS}),
+        () => APIService.new().overrideURL(project.url).appendToUrl('auto-match-runs/').request('POST', body, null, {handlesThrottle: true, isCancelled: isStopped, timeout: LIGHT_REQUEST_TIMEOUT_MS}),
         {maxWaitMs: INTERACTIVE_WAIT_CAP_MS, isCancelled: isStopped, isRetryable: () => false, onCapacity: noteCapacity}
       )
       const outcome = await untilCancelled(request, isStopped)
@@ -4639,7 +4639,8 @@ const MapProject = () => {
     const SCISPACY_WARMUP_MAX_MS = 10 * 60 * 1000
     const SCISPACY_ALGO_ID = 'ocl-scispacy-loinc'
     const SCISPACY_ERROR_MESSAGE = "OCL's scispacy matching service is starting up. This may take a couple minutes. You can safely leave this row and come back. Click Refresh if results aren't here in a couple of minutes."
-    let warmupWaitedMs = 0
+    let warmupStart = Date.now()
+    let signInWaits = signInWait.countWaits()
     let seenWarmingUp = false
     // A run's waits end when it stops; a row matched by hand isn't stopped.
     // (abortRef stays set after a Stop, so it can't gate a manual call.)
@@ -4716,9 +4717,13 @@ const MapProject = () => {
       // until the app is up.
       if(isScispacyWarmingUp(err, seenWarmingUp)) {
         seenWarmingUp = true
-        // Its own waits, not the clock, which also runs while the page waits for a sign-in.
-        warmupWaitedMs += SCISPACY_WARMUP_RETRY_MS
-        if(warmupWaitedMs > SCISPACY_WARMUP_MAX_MS) {
+        // Time the page waited for a sign-in isn't the service's: it starts over.
+        if(signInWait.countWaits() !== signInWaits) {
+          signInWaits = signInWait.countWaits()
+          warmupStart = Date.now()
+        }
+        const elapsed = Date.now() - warmupStart
+        if(elapsed + SCISPACY_WARMUP_RETRY_MS > SCISPACY_WARMUP_MAX_MS) {
           markAlgo(__row.__index, SCISPACY_ALGO_ID, -2)
           log({action: 'algo_failed', extras: {algo: SCISPACY_ALGO_ID, status: 503, detail: 'warming_up_timeout'}}, __row.__index)
           setAlert({message: "OCL's scispacy service did not come up within 10 minutes.", severity: 'error'})

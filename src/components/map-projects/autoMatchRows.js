@@ -224,7 +224,7 @@ export const RERANK_LOOKUP_WAIT_MS = 60000
 // WeakSet as stuck to remember lookups that timed out, so later rows sharing
 // them don't each wait the full timeout again. pause (signInWait): while the
 // page waits for a sign-in no lookup can settle, so that time doesn't count.
-export const waitForLookups = (lookups, ms, stuck, pause = {ready: () => Promise.resolve(), countWaits: () => 0}) => {
+export const waitForLookups = (lookups, ms, stuck, pause = {ready: () => Promise.resolve(), countWaits: () => 0, isWaiting: () => false}) => {
   const waiting = (lookups || []).filter(lookup => !stuck?.has(lookup))
   if(!waiting.length)
     return Promise.resolve(true)
@@ -234,14 +234,17 @@ export const waitForLookups = (lookups, ms, stuck, pause = {ready: () => Promise
   const timeout = new Promise(resolve => {
     const start = () => pause.ready().then(() => {
       if(done)
-        return
+        return undefined
+      if(pause.isWaiting())
+        return start()
       const waits = pause.countWaits()
       timer = setTimeout(() => {
-        if(pause.countWaits() !== waits)
+        if(pause.isWaiting() || pause.countWaits() !== waits)
           return start()
         pending.forEach(lookup => stuck?.add(lookup))
-        resolve(false)
+        return resolve(false)
       }, ms)
+      return undefined
     })
     start()
   })

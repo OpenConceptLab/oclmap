@@ -67,13 +67,13 @@ export const createSignInWait = ({getToken, getUser, readUser, renew, keepOtherS
 
   // Checks the sign-in this browser has, and renews one that no longer works. A
   // browser without one was signed out on purpose, so nothing is renewed.
-  const recover = async (renewIt = Boolean(getToken())) => {
+  const recover = async () => {
     begin()
     const mine = ++turn
     const token = getToken()
     let user = await whoIs(token)
     let tokens = null
-    if(renewIt && !user && mine === turn && token === getToken()) {
+    if(token && !user && mine === turn && token === getToken()) {
       tokens = await renew().catch(() => null)
       user = await whoIs(tokens?.access_token)
     }
@@ -161,7 +161,10 @@ export const createSignInWait = ({getToken, getUser, readUser, renew, keepOtherS
       begin()
       ask()
     },
-    // Another tab signed in: it only matters while the page waits.
-    signedInElsewhere: () => wait ? recover(false) : Promise.resolve(),
+    // Another tab signed in: it matters to a page that waits, or has work that
+    // someone else mustn't go on with.
+    signedInElsewhere: () => wait || (keepsPage() && !ownTokens.has(getToken())) ? recover() : Promise.resolve(),
+    // For work that began while something else was checking the sign-in.
+    checkSignIn: recover,
   }
 }

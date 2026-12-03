@@ -124,9 +124,11 @@ export const toOwnerURI = uri => uri && uri.split('/').splice(0, 3).join('/') + 
 
 export const headFirst = versions => compact([find(versions, version => (version.version || version.id) === 'HEAD'), ...reject(versions, version => (version.version || version.id) === 'HEAD')]);
 
-export const currentUserToken = () => localStorage.token;
+// A page that waits for a sign-in is still its person's (getCurrentUser), but the
+// browser's token can be dead, or someone else's: nothing may use it.
+export const currentUserToken = () => signInWait.isWaiting() ? undefined : localStorage.token;
 
-export const isLoggedIn = () => Boolean(currentUserToken());
+export const isLoggedIn = () => signInWait.isWaiting() || Boolean(localStorage.token);
 
 export const getCurrentUser = () => {
   const waitingPerson = signInWait.getWaitingPerson()
@@ -693,7 +695,7 @@ const storeTokens = tokens => {
 // within a time limit.
 const sendNow = request => axios({...request, timeout: 15000}).then(response => response.data)
 export const signInWait = createSignInWait({
-  getToken: currentUserToken,
+  getToken: () => localStorage.token,
   getUser: getCurrentUser,
   readUser: token => sendNow(APIService.user().getRequest('GET', null, token, {}, USER_CACHE_QUERY)),
   renew: () => silentSignIn(
@@ -710,14 +712,24 @@ export const signInWait = createSignInWait({
 // The API turned the token down: renew it silently while the Keycloak session lives on, and sign out only if
 // that fails. The reload sends every request again with the new token.
 let renewing = null
+// Something was started since: the page stays, and waits for the sign-in.
+const stayForNewWork = () => {
+  if(!signInWait.keepsPage())
+    return false
+  renewing = null
+  signInWait.checkSignIn()
+  return true
+}
 export const renewOrSignOut = () => {
   renewing = renewing || renewSessionSilently(exchangeSilentCode).then(tokens => {
+    if(stayForNewWork())
+      return undefined
     if(!tokens?.id_token)
       return logoutUser(true, true)
     localStorage.removeItem('server_configs')
     storeTokens(tokens)
-    const reload = () => window.location.reload()
-    refreshCurrentUserCache(reload, reload)
+    const reload = () => stayForNewWork() || window.location.reload()
+    return refreshCurrentUserCache(reload, reload)
   })
   return renewing
 }

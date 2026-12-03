@@ -376,3 +376,28 @@ test('time spent waiting for a sign-in can be told apart: ready, and how many wa
   await settle()
   assert.equal(ready, true)
 })
+
+test('another tab signed in as someone else while there is work: the page asks at once, without a request of its own', async () => {
+  const world = setUp({live: {t1: SAM, t2: {uuid: '8', username: 'alex'}}})
+  world.token = 't2'
+  await world.wait.signedInElsewhere()
+  assert.deepEqual([world.wait.getState().otherPerson, world.sent], ['alex', []])
+})
+
+test('another tab\'s sign-in is no matter without work, or when it\'s already known', async () => {
+  const idle = setUp({live: {t2: {uuid: '8', username: 'alex'}}, hasWork: false})
+  idle.token = 't2'
+  await idle.wait.signedInElsewhere()
+  const working = setUp({live: {t1: SAM}})
+  await working.wait.signedInElsewhere()
+  assert.deepEqual([idle.reads, idle.wait.isWaiting(), working.reads, working.wait.isWaiting()], [[], false, [], false])
+})
+
+test('checkSignIn: work that began during another check of the sign-in waits for it here', async () => {
+  const world = setUp({live: {t2: SAM}, renewed: {access_token: 't2', id_token: 'i2'}})
+  await world.wait.checkSignIn()
+  assert.deepEqual([world.token, world.wait.isWaiting()], ['t2', false])
+  const ended = setUp()
+  await ended.wait.checkSignIn()
+  assert.equal(ended.wait.getState().asking, true)
+})

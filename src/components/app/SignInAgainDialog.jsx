@@ -51,9 +51,12 @@ const SignInAgainDialog = () => {
   }, [asking])
 
   const onSignIn = () => {
-    // The new tab must not start with a sign-in that doesn't work, or isn't this person's.
+    const tab = window.open(`/signin?returnTo=${SIGNED_IN_PATH}${otherPerson ? '&switch=true' : ''}`, SIGN_IN_TAB)
+    if(!tab)
+      return
+    // That tab must not start with a sign-in that doesn't work, or isn't this person's.
     localStorage.removeItem('token')
-    window.open(`/signin?returnTo=${SIGNED_IN_PATH}${otherPerson ? '&switch=true' : ''}`, SIGN_IN_TAB)?.focus()
+    tab.focus()
   }
 
   return (

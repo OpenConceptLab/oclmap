@@ -283,7 +283,7 @@ test('waitForLookups: time spent waiting for a sign-in doesn\'t count, and the l
   let waits = 1
   let signIn
   const signedIn = new Promise(resolve => { signIn = resolve })
-  const pause = {ready: () => signedIn, countWaits: () => waits}
+  const pause = {ready: () => signedIn, countWaits: () => waits, isWaiting: () => false}
   let settleLookup
   const lookup = new Promise(resolve => { settleLookup = resolve })
   const outcome = waitForLookups([lookup], 30, new Set(), pause)
@@ -296,9 +296,37 @@ test('waitForLookups: time spent waiting for a sign-in doesn\'t count, and the l
   const stuck = new Set()
   const never = new Promise(() => {})
   setTimeout(() => { waits = 2 }, 10)
-  assert.equal(await waitForLookups([never], 40, stuck, {ready: () => Promise.resolve(), countWaits: () => waits}), false)
+  assert.equal(await waitForLookups([never], 40, stuck, {ready: () => Promise.resolve(), countWaits: () => waits, isWaiting: () => false}), false)
   assert.ok(Date.now() - started >= 75)
   assert.equal(stuck.has(never), true)
+})
+
+test('waitForLookups: a wait for a sign-in that begins just before the time does doesn\'t count either', async () => {
+  // ready() resolves, and the page waits before the time has started.
+  let waiting = false
+  let signIn
+  const signedIn = new Promise(resolve => { signIn = resolve })
+  let asked = 0
+  const pause = {
+    ready: () => {
+      asked += 1
+      if(asked > 1)
+        return signedIn
+      const open = Promise.resolve()
+      open.then(() => { waiting = true })
+      return open
+    },
+    countWaits: () => 1,
+    isWaiting: () => waiting,
+  }
+  let settleLookup
+  const lookup = new Promise(resolve => { settleLookup = resolve })
+  const stuck = new Set()
+  const outcome = waitForLookups([lookup], 20, stuck, pause)
+  setTimeout(() => { waiting = false; signIn() }, 70)
+  setTimeout(settleLookup, 80)
+  assert.equal(await outcome, true)
+  assert.equal(stuck.size, 0)
 })
 
 test('waitForLookups: a rejected lookup counts as settled', async () => {
