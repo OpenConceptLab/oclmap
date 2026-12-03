@@ -10,9 +10,11 @@
 // Assistant last reported for the open project ({meter, used}, or null), the
 // project's id (none until it's saved) and the OCL API the user is signed in
 // to. It returns {summary: ReactNode | null, notices: [{key, severity, text,
-// confirm?, blocks?}]}: a summary shown next to Submit, and notices that can
-// ask the user to confirm or block the run. Here it adds nothing and never
-// blocks.
+// confirm?, blocks?} or {key, notice}], aiUnavailable?}: a summary shown next
+// to Submit; notices that can ask the user to confirm or block the run, or that
+// are a service's finished notice (common/limitNotice.js); and whether the OCL
+// AI Assistant can't be used now, which turns its box off. Here it adds nothing
+// and never blocks.
 // eslint-disable-next-line no-unused-vars
 const useAutoMatchCheck = selection => ({summary: null, notices: []})
 
