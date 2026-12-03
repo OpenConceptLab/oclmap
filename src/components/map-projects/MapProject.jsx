@@ -5877,7 +5877,7 @@ const MapProject = () => {
     // the owner changed to one whose projects don't take the open row
     if(row && !isRowPreviewEligible(row))
       onCloseDecisions()
-  }, [isRowPreviewEligible])
+  }, [isRowPreviewEligible, rowIndex])
   const onDataGridCellClick = (params, event) => {
     if(params.field === '__check__')
       return
