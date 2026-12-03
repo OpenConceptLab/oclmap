@@ -617,8 +617,7 @@
         "tbv3_match": "Search will keep working, but $match with OCL Semantic Search is paused."
       },
       "projects": {
-        "default": "Your existing projects stay open; delete one to free a slot for a new one.",
-        "new_project": "Your existing projects stay open; delete one to free a slot for a new one."
+        "default": "You can't start another map project."
       },
       "rows": {
         "default": "Rows past your limit stay in the project but aren't matched.",
