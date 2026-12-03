@@ -16,7 +16,8 @@ import {
 import axios from 'axios';
 import APIService from '../services/APIService';
 import GAService from '../services/GAService';
-import { ensureIdToken, prepareSignOut, settleForcedSignOut, renewSessionSilently } from './ssoSession';
+import { ensureIdToken, prepareSignOut, settleForcedSignOut, renewSessionSilently, silentSignIn } from './ssoSession';
+import { createSignInWait } from './signInWait';
 import { SERVER_CONFIGS } from './serverConfigs';
 import { legacyHashRoute, isSameSitePath } from './history';
 import { resolveV3URL, resolveIntegratedV3URL } from './appUrls';
@@ -105,6 +106,9 @@ export const getAPIURL = () => {
   return get(savedConfigs, 'url') || window.API_URL || process.env.API_URL;
 }
 
+// The services that take the signed-in person's token.
+export const getServiceURLs = () => [getAPIURL(), window.AI_ASSISTANT_API_URL || process.env.AI_ASSISTANT_API_URL]
+
 export const toFullAPIURL = uri => getAPIURL() + uri;
 
 export const toRelativeURL = url => url.replace(getAPIURL(), '');
@@ -128,6 +132,10 @@ export const currentUserToken = () => localStorage.token;
 export const isLoggedIn = () => Boolean(currentUserToken());
 
 export const getCurrentUser = () => {
+  const waitingPerson = signInWait.getWaitingPerson()
+  if(waitingPerson)
+    return waitingPerson
+
   const data = localStorage.user;
   if(data)
     return JSON.parse(data);
@@ -248,7 +256,7 @@ export const arrayToCSV = objArray => {
 }
 
 export const refreshCurrentUserCache = (callback, onFailure) => {
-  APIService.user().get(null, null, {includeAuthGroups: true, includeSubscribedOrgs: true, includeFollowing: true, includeCapabilities: true}).then(response => {
+  APIService.user().get(null, null, USER_CACHE_QUERY).then(response => {
     if(response?.status === 200) {
       localStorage.setItem('user', JSON.stringify(response.data));
       if(callback) callback(response);
@@ -675,6 +683,27 @@ export const logoutUser = (...args) => {
   return signingOut
 }
 
+const USER_CACHE_QUERY = {includeAuthGroups: true, includeSubscribedOrgs: true, includeFollowing: true, includeCapabilities: true}
+
+const storeTokens = tokens => {
+  localStorage.setItem('token', tokens.access_token)
+  localStorage.setItem('id_token', tokens.id_token)
+  settleForcedSignOut()
+}
+
+// With work to lose, the page waits for the sign-in here instead (OpenConceptLab/ocl_issues#3086).
+export const signInWait = createSignInWait({
+  getToken: currentUserToken,
+  getUser: getCurrentUser,
+  readUser: token => axios(APIService.user().getRequest('GET', null, token, {}, USER_CACHE_QUERY)).then(response => response.data),
+  renew: () => silentSignIn(exchangeSilentCode).then(tokens => tokens?.id_token ? tokens : null),
+  keepSignIn: (tokens, user) => {
+    if(tokens)
+      storeTokens(tokens)
+    localStorage.setItem('user', JSON.stringify(user))
+  },
+})
+
 // The API turned the token down: renew it silently while the Keycloak session lives on, and sign out only if
 // that fails. The reload sends every request again with the new token.
 let renewing = null
@@ -683,9 +712,7 @@ export const renewOrSignOut = () => {
     if(!tokens?.id_token)
       return logoutUser(true, true)
     localStorage.removeItem('server_configs')
-    localStorage.setItem('token', tokens.access_token)
-    localStorage.setItem('id_token', tokens.id_token)
-    settleForcedSignOut()
+    storeTokens(tokens)
     const reload = () => window.location.reload()
     refreshCurrentUserCache(reload, reload)
   })

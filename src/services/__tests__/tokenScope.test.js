@@ -7,7 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  isAPIHost, matchToken, lookupToken, joinAPIPath, isOCLAPILookupURL, needsSessionToken, withoutTokens,
+  isAPIHost, sessionTokenFor, matchToken, lookupToken, joinAPIPath, isOCLAPILookupURL, needsSessionToken, withoutTokens,
   isAbsoluteURL, needsSessionLookupToken, withSavedTokenURL, getTokenFlag, tokenInputValue, removeSavedToken,
   withoutLocalKeys, TOKEN_URL_KEY, lookupTokenFor,
 } from '../tokenScope.js'
@@ -145,4 +145,13 @@ test('lookupTokenFor: the configured token goes only to the lookup origin', () =
   const onOCL = {url: '/orgs/X/sources/Y/', token: 'OWN'}
   assert.equal(lookupTokenFor(onOCL, `${API}/orgs/X/sources/Y/concepts/`, API, USER), 'OWN')
   assert.equal(lookupTokenFor({}, `${API}/orgs/X/`, API, USER), USER)
+})
+
+test('sessionTokenFor: only a request to an OCL service can wait for the sign-in or go again with a new token', () => {
+  const services = ['https://api.example.org', 'https://ai.example.org', undefined]
+  assert.equal(sessionTokenFor('https://api.example.org/concepts/$match/', null, services), null)
+  assert.equal(sessionTokenFor('https://ai.example.org/invoke', undefined, services), undefined)
+  assert.equal(sessionTokenFor('https://api.example.org/users/oidc/code-exchange/', false, services), false)
+  assert.equal(sessionTokenFor('https://algo.example.com/match', 'the-persons-own-token', services), false)
+  assert.equal(sessionTokenFor('https://api.example.org.evil.example.com/', 'the-persons-own-token', services), false)
 })

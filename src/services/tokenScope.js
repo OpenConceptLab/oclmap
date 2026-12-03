@@ -17,6 +17,11 @@ export const isAPIHost = (url, apiURL) => {
   return Boolean(origin) && origin === originOf(apiURL)
 }
 
+// The token as signInWait takes it: `false` for any host but an OCL service's, so
+// a renewed sign-in never goes to another one (OpenConceptLab/ocl_issues#3086).
+export const sessionTokenFor = (url, token, serviceURLs) =>
+  serviceURLs.filter(Boolean).some(serviceURL => isAPIHost(url, serviceURL)) ? token : false
+
 // A custom algorithm uses only the token provided with it, or none. Any other
 // algorithm returns null, the default: the user's token, to an OCL service.
 export const matchToken = algo =>

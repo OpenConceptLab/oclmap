@@ -1,0 +1,137 @@
+// Keeps the page when the API turns the sign-in down while the page has work to
+// lose (OpenConceptLab/ocl_issues#3086). The request waits, and so does every
+// later one, until the same person is signed in again. Then they go, and the
+// page carries on where it was. Dependency-free so node's test runner can load
+// it.
+//
+// Sending a request again is safe because only a 401 is: the API and the OCL AI
+// Assistant check the sign-in before they do or charge anything.
+
+const IDLE = {asking: false, person: null, otherPerson: null}
+
+const withToken = (request, token) => token ?
+  {...request, headers: {...request.headers, Authorization: `Token ${token}`}} :
+  request
+
+/**
+ * @param {function} getToken    () => the token this browser is signed in with
+ * @param {function} getUser     () => the person it's signed in as
+ * @param {function} readUser    token => Promise<the person the API says it belongs to>; rejects for a dead token
+ * @param {function} renew       () => Promise<new tokens, or null when the person has to sign in>
+ * @param {function} keepSignIn  (tokens, user) => void; stores the person as just read, and the tokens if they were renewed here
+ */
+export const createSignInWait = ({getToken, getUser, readUser, renew, keepSignIn}) => {
+  const checks = new Set()
+  const listeners = new Set()
+  // Whose work the page holds, and the tokens known to be theirs.
+  let person = null
+  const ownTokens = new Set()
+  // {promise, end} while the page waits.
+  let wait = null
+  // Every sign-in, sign-out and recovery: only the latest one decides.
+  let turn = 0
+  let state = IDLE
+
+  const addOwnToken = token => token && ownTokens.add(token)
+
+  const setState = next => {
+    state = next
+    listeners.forEach(listener => listener())
+  }
+
+  const isPerson = user => Boolean(person?.uuid) && user?.uuid === person.uuid
+
+  const whoIs = token => token ? readUser(token).catch(() => null) : Promise.resolve(null)
+
+  const begin = () => {
+    if(wait)
+      return
+    let end
+    const promise = new Promise(resolve => { end = resolve })
+    wait = {promise, end}
+  }
+
+  const ask = otherUser => setState({asking: true, person: person?.username || null, otherPerson: otherUser?.username || null})
+
+  const goOn = () => {
+    const { end } = wait
+    wait = null
+    addOwnToken(getToken())
+    if(state.asking)
+      setState(IDLE)
+    end()
+  }
+
+  // Checks the sign-in this browser has, and renews one that no longer works. A
+  // browser without one was signed out on purpose, so nothing is renewed.
+  const recover = async (renewIt = Boolean(getToken())) => {
+    begin()
+    const mine = ++turn
+    let user = await whoIs(getToken())
+    let tokens = null
+    if(renewIt && !user && mine === turn) {
+      tokens = await renew().catch(() => null)
+      user = await whoIs(tokens?.access_token)
+    }
+    if(mine !== turn)
+      return
+    if(!isPerson(user))
+      return ask(user)
+    keepSignIn(tokens, user)
+    goOn()
+  }
+
+  const keepsPage = () => Boolean(wait) || [...checks].some(check => check())
+
+  return {
+    // The page stays while hasWork() is true. Returns the function that ends it.
+    keepPageWhile: hasWork => {
+      person = getUser() || person
+      addOwnToken(getToken())
+      checks.add(hasWork)
+      return () => checks.delete(hasWork)
+    },
+    keepsPage,
+    isWaiting: () => Boolean(wait),
+    // Whose page this is while it waits, when the browser may hold nobody or someone else.
+    getWaitingPerson: () => wait ? person : null,
+    // For the dialog: {asking, person, otherPerson}, the last two usernames.
+    getState: () => state,
+    subscribe: listener => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    /**
+     * Sends a request with post(request), which must reject on a non-2xx. token
+     * is what the caller passed for it: false for none, or another service's
+     * own, and both are left alone.
+     */
+    send: async (post, request, token) => {
+      if(token === false || (token && token !== getToken() && !ownTokens.has(token)))
+        return post(request)
+      // Another tab may have signed out, or in as someone else: nothing goes as
+      // nobody or as them.
+      if(!wait && !ownTokens.has(getToken()) && keepsPage())
+        recover()
+      while(wait)
+        await wait.promise
+      const sent = getToken()
+      try {
+        return await post(withToken(request, sent))
+      } catch(error) {
+        if(error?.response?.status !== 401 || !keepsPage())
+          throw error
+        if(!wait && (sent === getToken() || !ownTokens.has(getToken())))
+          recover()
+        while(wait)
+          await wait.promise
+        // The same sign-in still works: the refusal is about something else.
+        if(sent === getToken())
+          throw error
+        return post(withToken(request, getToken()))
+      }
+    },
+    // Another tab signed in: it only matters while the page waits.
+    signedInElsewhere: () => wait ? recover(false) : Promise.resolve(),
+  }
+}

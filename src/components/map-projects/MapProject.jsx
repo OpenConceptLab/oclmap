@@ -73,7 +73,7 @@ import APIService, { getThrottlingDetails, isTransientNetworkError, retryWithBac
 import { matchToken, lookupTokenFor, needsSessionToken, needsSessionLookupToken, withoutTokens, withSavedTokenURL, withoutLocalKeys, isAbsoluteURL } from '../../services/tokenScope'
 import { buildAttributionHeaders, buildConfigSnapshot, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
 import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
-import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply } from '../../common/utils';
+import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, signInWait } from '../../common/utils';
 import { withoutAIAssistantUsage } from '../../common/aiAssistantUsage';
 import { WHITE, SURFACE_COLORS, TEXT_GRAY } from '../../common/colors';
 
@@ -92,7 +92,7 @@ import Controls from './Controls'
 import DataGridControls from './DataGridControls'
 import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, spendsMatchQuota, shouldStopAIStep, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
 import { aiOnByDefault, getMaxRunRows, getMapperSettings } from '@openconceptlab/oclmap-extensions'
-import { createAutosaveScheduler, createLatestSender, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
+import { createAutosaveScheduler, createLatestSender, hasSaveInFlight, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
 import { blockLeaving, continueLeaving, createEditTracker, createRunClosers, getRunLeaveMessageKey, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
 import { editProposed, getColumnsSnapshot } from './unsavedEdits'
 import MatchSummaryCard from './MatchSummaryCard'
@@ -505,22 +505,29 @@ const MapProject = () => {
   // the autosave window, while a save is in flight, or before a new project's
   // first save would lose work, so ask first. installUnloadGuard covers a save
   // that outlives this page.
+  // The same work makes the page wait for a sign-in the API turned down, rather
+  // than leave for it (OpenConceptLab/ocl_issues#3086).
   React.useEffect(() => {
+    const hasWorkToLose = () => shouldWarnBeforeUnload({
+      pendingAutosave: autosaveSchedulerRef.current.hasPending(),
+      saveInFlight: inFlightSaveRef.current,
+      saveFailed: lastSaveFailedRef.current,
+      configChanged: hasUnsavedConfiguration(),
+      ...getLeaveState(),
+    })
     const warnIfUnsaved = event => {
-      const warn = shouldWarnBeforeUnload({
-        pendingAutosave: autosaveSchedulerRef.current.hasPending(),
-        saveInFlight: inFlightSaveRef.current,
-        saveFailed: lastSaveFailedRef.current,
-        configChanged: hasUnsavedConfiguration(),
-        ...getLeaveState(),
-      })
-      if(!warn)
+      if(!hasWorkToLose())
         return
       event.preventDefault()
       event.returnValue = ''
     }
     window.addEventListener('beforeunload', warnIfUnsaved)
-    return () => window.removeEventListener('beforeunload', warnIfUnsaved)
+    const letPageGo = signInWait.keepPageWhile(hasWorkToLose)
+    signInWait.keepPageWhile(hasSaveInFlight)
+    return () => {
+      window.removeEventListener('beforeunload', warnIfUnsaved)
+      letPageGo()
+    }
   }, [])
 
   // What leaving would lose, read as the user leaves, for the in-app guard and
