@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 const {
   getAvailableOwner, getOwnerAccessRequest, getProjectOwnersRequest, isAskedAbout, toOwnerAccess, toProjectOwners,
-  withOwnerAccess,
+  withOwnerAccess, withProjectOwners,
 } = await import('../ownerAccess.js')
 
 const API = {baseURL: 'https://api.example.org/', token: 'personal-token'}
@@ -80,4 +80,12 @@ test('the first organization that can own one', () => {
   assert.equal(getAvailableOwner({'/orgs/A/': {available: false}, '/orgs/B/': {available: true}, '/orgs/C/': {available: true}}), '/orgs/B/')
   for(const owners of [null, undefined, {}, {'/orgs/A/': {available: false}}])
     assert.equal(getAvailableOwner(owners), null)
+})
+
+test('an organization joined since signing in is listed too', () => {
+  const orgs = [{url: '/orgs/A/', id: 'A', name: 'First'}]
+  assert.deepEqual(withProjectOwners(orgs, {'/orgs/A/': {available: true}, '/orgs/B/': {available: true}}), [
+    ...orgs, {url: '/orgs/B/', id: 'B', name: 'B', type: 'Organization'}
+  ])
+  assert.deepEqual(withProjectOwners(orgs, undefined), orgs)
 })

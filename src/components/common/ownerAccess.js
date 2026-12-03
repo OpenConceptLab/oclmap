@@ -63,5 +63,18 @@ export const toProjectOwners = data => {
   }))
 }
 
+// The signed-in person's organizations, as they were when they signed in, and
+// any the answer has that they joined since.
+export const withProjectOwners = (orgs, owners) => {
+  const known = new Set(orgs.map(({ url }) => url))
+  return [
+    ...orgs,
+    ...Object.keys(owners || {}).filter(url => !known.has(url)).map(url => {
+      const id = url.split('/')[2]
+      return {url, id, name: id, type: 'Organization'}
+    })
+  ]
+}
+
 export const getAvailableOwner = owners =>
   Object.keys(owners || {}).find(url => owners[url].available) || null

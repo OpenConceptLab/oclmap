@@ -17,6 +17,7 @@ import { getCurrentUser, getCurrentUserOrgs } from '../../common/utils';
 import UserIcon from '../users/UserIcon';
 import OrgIcon from '../orgs/OrgIcon';
 import { LockMark } from './NoticeLock'
+import { withProjectOwners } from './ownerAccess'
 
 
 // An owner that can't be chosen is listed, locked, with why on hover, on tap and
@@ -90,7 +91,7 @@ const NamespaceDropdown = ({onChange, label, id, owner, backgroundColor, asOwner
     if(!asOwner)
       options = [global, ...options]
     if(orgAvailability || !personalOnly) {
-      getCurrentUserOrgs().forEach(org => {
+      withProjectOwners(getCurrentUserOrgs(), orgAvailability).forEach(org => {
         const unavailable = orgAvailability && !orgAvailability[org.url]?.available ? (orgAvailability[org.url] || {}) : null
         options.push({url: org.url, id: org.id, type: org.type, name: org.name, icon: <OrgIcon noLink strict logoClassName='user-img-xsmall' org={org} />, group: t('org.my'), unavailable})
       })
