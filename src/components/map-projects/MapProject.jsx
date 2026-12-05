@@ -287,8 +287,8 @@ const MapProject = () => {
   // The row a bridge $match is for, set around the call into the Bridge Match
   // component (see getBridgeMatchService).
   const bridgeCallContextRef = React.useRef(null)
-  // The limit the current run's AI step met, if any. Each run has its own: an
-  // allowance can renew or be raised while the project is open.
+  // The limit the current run's AI step met, if any. Each run has its own: a
+  // limit can renew or be raised while the project is open.
   const aiLimitRef = React.useRef(createAILimit());
   // What a limit did to the AI step, in a strip until it's closed: above the
   // rows for a run, or a row asked for from the table, and in its panel for a
@@ -1268,7 +1268,8 @@ const MapProject = () => {
         const targetConcept = getConcept(mapSelected[params.row.__index])
         const aiMeta = AI_ASSISTANT_API_URL ? getRowAIIndicatorMeta(params.row.__index, targetConcept) : null
         const isAISkipped = aiMeta?.status === -5
-        if(targetConcept?.id || isAISkipped) {
+        // A row without a target shows the AI's progress, failure or skip too
+        if(targetConcept?.id || [0, -2, -5].includes(aiMeta?.status)) {
           return (
             <span style={{display: 'flex', alignItems: 'flex-start', gap: '6px', width: '100%'}}>
               {
