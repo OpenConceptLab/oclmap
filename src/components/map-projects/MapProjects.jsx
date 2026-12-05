@@ -31,6 +31,7 @@ import ContentCopy from '@mui/icons-material/ContentCopy';
 import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 
 import APIService from '../../services/APIService'
+import { MAPPER_SAMPLES_DOC_LINK } from '../../common/constants'
 import { getCurrentUser, getMapperPreview, getNewProjectBlockReason, refreshCurrentUserCapabilitiesCache, refreshCapabilitiesAndAIAssistantUsage } from '../../common/utils'
 
 import OwnerIcon from '../common/OwnerIcon'
@@ -40,26 +41,6 @@ import PreviewLimitDialog from './PreviewLimitDialog'
 import QuotaDialog from '../common/QuotaDialog'
 
 const NEW_PROJECT_BLOCK_ERROR_CODES = {access: 'mapper_access_denied', projects_not_entitled: 'mapper_projects_not_entitled'}
-
-// The sample lives in ocl-docs so it can change without a Mapper release
-// (OpenConceptLab/ocl_issues#2903). The bundled copy covers networks that
-// block raw.githubusercontent.com.
-const SAMPLE_SPREADSHEET_URL = 'https://raw.githubusercontent.com/OpenConceptLab/ocl-docs/main/docs/source/oclmap/samples/mapper_sample_lab_tests.csv'
-const SAMPLE_SPREADSHEET_FALLBACK_URL = '/mapper_sample_lab_tests.csv'
-
-const getCSV = url => fetch(url).then(response => response.ok ? response.blob() : Promise.reject(response.status))
-
-const onSampleSpreadsheetClick = event => {
-  event.preventDefault()
-  getCSV(SAMPLE_SPREADSHEET_URL).catch(() => getCSV(SAMPLE_SPREADSHEET_FALLBACK_URL)).then(blob => {
-    const url = URL.createObjectURL(blob)
-    const link = Object.assign(document.createElement('a'), {href: url, download: 'mapper_sample_lab_tests.csv'})
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  })
-}
 
 const MapProjects = () => {
   const { t } = useTranslation();
@@ -250,8 +231,8 @@ const MapProjects = () => {
                                 {t('map_project.new_map_project')}
                               </Button>
                               <div>
-                                <Link href={SAMPLE_SPREADSHEET_FALLBACK_URL} download onClick={onSampleSpreadsheetClick} sx={{fontSize: '14px'}}>
-                                  {t('map_project.download_sample_spreadsheet')}
+                                <Link href={MAPPER_SAMPLES_DOC_LINK} target='_blank' rel='noopener noreferrer' sx={{fontSize: '14px'}}>
+                                  {t('map_project.try_sample_spreadsheet')}
                                 </Link>
                               </div>
                             </div>
