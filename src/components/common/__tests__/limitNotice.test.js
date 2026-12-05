@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 
 const {
   READ_ONLY_ERROR_CODE, getNotice, getNoticeDetail, getNoticeIcon, getNoticeTone, getNotices,
-  fitsStrip, getResourceNoticeEffect, getResourceNoticesRequest, isReadOnlyRefusal, locksEditing, normalizeNotice, orderActions, safeURL, supersedesRefusal, toLimitRefusal,
+  fitsStrip, forRows, getResourceNoticeEffect, getResourceNoticesRequest, isReadOnlyRefusal, locksEditing, normalizeNotice, orderActions, safeURL, supersedesRefusal, toLimitRefusal,
   watchReturns,
 } = await import('../limitNotice.js')
 
@@ -272,4 +272,13 @@ test('a notice fits a strip when it has a statement, a line and the way out, and
   for(const more of [{meter: {label: '1 of 2'}}, {restricted: 'Example'}, {still_works: 'Example'}])
     assert.equal(fitsStrip({...brief, ...more}), false)
   assert.equal(fitsStrip(null), false)
+})
+
+test('a run has the service\'s title for its rows, with their count, and one row\'s title when it sent none', () => {
+  const notice = normalizeNotice({title: 'Example title', title_rows: {one: 'Example of {count} row', other: 'Example of {count} rows'}})
+  assert.equal(forRows(notice, 1).title, 'Example of 1 row')
+  assert.equal(forRows(notice, 22).title, 'Example of 22 rows')
+  assert.equal(notice.title, 'Example title')
+  for(const title_rows of [undefined, 'Example', {one: 'Example of {count} row'}, {one: 1, other: 2}])
+    assert.equal(forRows(normalizeNotice({title: 'Example title', title_rows}), 22).title, 'Example title')
 })

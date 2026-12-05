@@ -9,7 +9,7 @@ test('a run that meets no limit has nothing to tell', () => {
   const limit = createAILimit()
   assert.equal(limit.isStopped(), false)
   assert.equal(limit.getRefusal(), null)
-  assert.deepEqual(limit.getRows(), [])
+  assert.equal(limit.getCount(), 0)
 })
 
 test('a refusal scoped to its request skips its row only, and the latest one is told', () => {
@@ -17,7 +17,7 @@ test('a refusal scoped to its request skips its row only, and the latest one is 
   limit.refuse(refusal('request', 10), 11)
   limit.refuse(refusal('request', 25), 4)
   assert.equal(limit.isStopped(), false)
-  assert.deepEqual(limit.getRows(), [4, 11])
+  assert.equal(limit.getCount(), 2)
   assert.equal(limit.getRefusal().used, 25)
 })
 
@@ -29,7 +29,7 @@ test('any other refusal stops the step, and the rows it leaves unasked count too
     assert.equal(limit.isStopped(), true)
     limit.skip(3)
     limit.skip(10)
-    assert.deepEqual(limit.getRows(), [0, 2, 3, 10])
+    assert.equal(limit.getCount(), 4)
     assert.equal(limit.getRefusal().used, 30)
   }
 })
@@ -46,7 +46,7 @@ test('a row that goes through after the last refusal has that row asked for agai
   limit.refuse(refusal('request', 18), 1)
   assert.equal(limit.getRowToAskAgain(), null)
   assert.equal(limit.getRefusal().used, 18)
-  assert.deepEqual(limit.getRows(), [1])
+  assert.equal(limit.getCount(), 1)
 })
 
 test('when the row asked for again goes through, and no other was left, there\'s nothing to tell', () => {
@@ -54,6 +54,6 @@ test('when the row asked for again goes through, and no other was left, there\'s
   limit.refuse(refusal('request', 10), 1)
   limit.answer(2)
   limit.answer(1)
-  assert.deepEqual(limit.getRows(), [])
+  assert.equal(limit.getCount(), 0)
   assert.equal(limit.getRefusal(), null)
 })

@@ -391,9 +391,6 @@
     "row_throttled": "服务器繁忙：尚未匹配。请稍后重试",
     "algorithm_throttled": "服务器繁忙，本次未能匹配此行。没有出错：请稍后重新运行。",
     "auto_match_rows_throttled": "服务器繁忙，{{count}} 个输入行未能匹配：{{details}}。没有出错。请稍后对这些行重新运行 AutoMatch 以完成匹配。",
-    "ai_rows_without_result_other": "{{count}} 行没有 OCL AI 助手结果",
-    "ai_rows_without_result_details": "输入行：{{rows}}。如需稍后完成，请对“{{scope}}”运行 AutoMatch，并取消勾选“获取候选项”。",
-    "ai_rows_without_result_details_selected": "输入行：{{rows}}。如需稍后完成，请选中这些行，对“{{scope}}”运行 AutoMatch，并取消勾选“获取候选项”。",
     "auto_match_no_algorithms": "此项目未配置任何匹配算法，因此 AutoMatch 无法获取候选项。",
     "auto_match_no_runnable_algorithms": "此项目的匹配算法对您不可用，因此 AutoMatch 无法获取候选项。",
     "auto_match_configure_algorithms": "配置",
@@ -585,6 +582,7 @@
     "use_lexical_variants_description": "扩展 $match 搜索范围，以在匹配概念名称时包含英语拼写变体（例如 color/colour、leukemia/leukaemia）。",
     "ai_recommendation_failed_retry": "OCL AI 助手推荐失败 — 点击重试",
     "ai_recommendation_running": "OCL AI 助手推荐进行中",
+    "ai_recommendation_skipped_retry": "OCL AI 助手跳过了此行 — 点击重试",
     "repo_url": "仓库 URL",
     "repo_version": "仓库版本",
     "mapping_project": "映射项目"
@@ -595,7 +593,6 @@
   },
   "unknown_error": "未知错误",
   "limit_notice": {
-    "details": "详情",
     "fallback_title": "请求未完成",
     "read_only": "只读",
     "restricted": "受限",

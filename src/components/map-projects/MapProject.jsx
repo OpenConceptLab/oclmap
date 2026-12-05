@@ -117,7 +117,7 @@ import LimitNotice from '../common/LimitNotice.jsx'
 import { EditLockContext, LockMark, LockTooltip } from '../common/NoticeLock'
 import useResourceNotice from '../common/useResourceNotice'
 import { createReadOnlyLock } from './readOnlyLock'
-import { fitsStrip, toLimitRefusal } from '../common/limitNotice.js'
+import { fitsStrip, forRows, toLimitRefusal } from '../common/limitNotice.js'
 import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
 import { getPreviewLimitError, isAIPreviewLimitError, isPreviewLimitError } from './previewLimits'
@@ -290,12 +290,11 @@ const MapProject = () => {
   // The limit the current run's AI step met, if any. Each run has its own: an
   // allowance can renew or be raised while the project is open.
   const aiLimitRef = React.useRef(createAILimit());
-  // What a limit left of the AI's work, in a strip until it's closed: above the
-  // rows, a run's rows and the row last asked for from the table
-  // ({notice, details}), and each row asked for from its panel there
-  // ({rowIndex: notice}).
-  const [aiRunNotice, setAIRunNotice] = React.useState(null)
-  const [aiTableNotice, setAITableNotice] = React.useState(null)
+  // What a limit did to the AI step, in a strip until it's closed: above the
+  // rows for a run, or a row asked for from the table, and in its panel for a
+  // row asked for there ({rowIndex: notice}). Each row it skipped shows it in
+  // the table.
+  const [aiNotice, setAINotice] = React.useState(null)
   const [aiRowNotices, setAIRowNotices] = React.useState({})
   const closeAIRowNotice = index => setAIRowNotices(prev => omit(prev, index))
   // Consecutive rows whose AI step failed for a reason other than quota. Reset
@@ -1268,7 +1267,8 @@ const MapProject = () => {
       renderCell: params => {
         const targetConcept = getConcept(mapSelected[params.row.__index])
         const aiMeta = AI_ASSISTANT_API_URL ? getRowAIIndicatorMeta(params.row.__index, targetConcept) : null
-        if(targetConcept?.id) {
+        const isAISkipped = aiMeta?.status === -5
+        if(targetConcept?.id || isAISkipped) {
           return (
             <span style={{display: 'flex', alignItems: 'flex-start', gap: '6px', width: '100%'}}>
               {
@@ -1278,10 +1278,10 @@ const MapProject = () => {
                       <CircularProgress size={14} />
                     </span>
                   </Tooltip> :
-                aiMeta?.status === -2 ?
-                  <Tooltip title={t('map_project.ai_recommendation_failed_retry')}>
-                    <IconButton size='small' sx={{padding: '4px', marginTop: '3px'}} onClick={e => { e.stopPropagation(); fetchRecommendation(params.row) }}>
-                      <AssistantIcon color='error' fontSize='small' />
+                (aiMeta?.status === -2 || isAISkipped) ?
+                  <Tooltip title={t(isAISkipped ? 'map_project.ai_recommendation_skipped_retry' : 'map_project.ai_recommendation_failed_retry')}>
+                    <IconButton size='small' sx={{padding: '4px', margin: '3px -4px 0'}} onClick={e => { e.stopPropagation(); fetchRecommendation(params.row) }}>
+                      <AssistantIcon color={isAISkipped ? 'secondary' : 'error'} fontSize='small' />
                     </IconButton>
                   </Tooltip> :
                 aiMeta?.latestAnalysis ?
@@ -1292,9 +1292,12 @@ const MapProject = () => {
                   </Tooltip> :
                 null
               }
-              <span style={{minWidth: 0, flex: 1}}>
-                <Concept key={`${params.row.__index}-${targetConcept.id}`} sx={{padding: 0}} repoVersion={repoVersion} notClickable firstChild concept={withCandidateNames(targetConcept, rowMatchStateRef.current?.[params.row.__index], conceptCacheRef.current)} noScore onCardClick={false} inputLocale={inputLocale} locales={filters.locale || ''} asTarget />
-              </span>
+              {
+                targetConcept?.id &&
+                  <span style={{minWidth: 0, flex: 1}}>
+                    <Concept key={`${params.row.__index}-${targetConcept.id}`} sx={{padding: 0}} repoVersion={repoVersion} notClickable firstChild concept={withCandidateNames(targetConcept, rowMatchStateRef.current?.[params.row.__index], conceptCacheRef.current)} noScore onCardClick={false} inputLocale={inputLocale} locales={filters.locale || ''} asTarget />
+                  </span>
+              }
             </span>
           )
         }
@@ -2081,7 +2084,7 @@ const MapProject = () => {
     const observer = new ResizeObserver(update)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [projectNotice, aiRunNotice, aiTableNotice])
+  }, [projectNotice, aiNotice])
 
   // ── Waiting out a busy server (ocl_issues#2849) ───────────────────────────
   // The gate for a request's server, shared by every request this tab sends it.
@@ -2299,7 +2302,7 @@ const MapProject = () => {
       algoIds: run.algoIds?.length ? run.algoIds : map(selectedAlgos, 'id'),
       aiOnly: Boolean(run.aiOnly),
       aborted,
-      stoppedForQuota: Boolean(matchQuotaStopRef.current || (run.aiOnly && aiLimitRef.current.getRows().length > 0)),
+      stoppedForQuota: Boolean(matchQuotaStopRef.current || (run.aiOnly && aiLimitRef.current.getCount() > 0)),
     })
     // The tab is closing: one request, sent before this function yields.
     if(keepalive)
@@ -2583,8 +2586,7 @@ const MapProject = () => {
     rerankQuotaStopRef.current = null;
     runPreviewLimitShownRef.current = false;
     aiLimitRef.current = createAILimit();
-    setAIRunNotice(null)
-    setAITableNotice(null)
+    setAINotice(null)
     setAIRowNotices({})
     const selectedRowIndexes = getSelectedRowIndexes(rows)
     const isAutoMatchUnmappedOnly = autoMatchScope === 'unmapped'
@@ -2918,15 +2920,8 @@ const MapProject = () => {
             ...details, ...(rateLimited ? {time: formatClockTime(throttle.retryAt)} : {}),
           }))
         }
-        if(!isRunStopped() && aiLimitRef.current.getRefusal()) {
-          const aiRows = aiLimitRef.current.getRows()
-          showAILimit(aiLimitRef.current.getRefusal(), aiRows, {
-            title: t('map_project.ai_rows_without_result', {count: aiRows.length}),
-            // The selected rows again, or approved ones, which only a run that
-            // matches changes: Unmapped & proposed rows would add or miss some
-            useSelected: isAutoMatchSelectedRows || (isAIOnly && aiRows.some(index => rowStatuses.reviewed.includes(index))),
-          })
-        }
+        if(!isRunStopped() && aiLimitRef.current.getRefusal())
+          showAILimit(aiLimitRef.current.getRefusal(), {count: aiLimitRef.current.getCount(), isRun: true})
         if(endOfRunNotices.length)
           setAlert({severity: 'warning', message: endOfRunNotices.join(' ')})
         if(!isRunStopped() && matchQuotaStopRef.current)
@@ -4287,27 +4282,19 @@ const MapProject = () => {
     }
     return false
   }
-  // Shows a refusal that left rows without the AI's result, in a strip: above
-  // the rows, with which rows behind Details, or in the panel of the one row
-  // asked for there. A run's `title` counts its rows, and the rest is the
-  // refusal's notice. A refusal whose notice doesn't fit a strip, or that has
-  // none, opens its dialog, once a run. `useSelected`: the scope that finishes
-  // them is Selected rows, and the grid may have dropped the selection.
-  const showAILimit = (body, rowIndexes, {title, useSelected = false, inPanel = false} = {}) => {
+  // Shows a refusal that made the AI skip rows, in a strip: above the rows with
+  // their count, or in its panel for the row asked for there (`panelRow`). A
+  // refusal whose notice doesn't fit a strip, or that has none, opens its
+  // dialog, once a run.
+  const showAILimit = (body, {count = 1, panelRow, isRun = false} = {}) => {
     const { notice } = toLimitRefusal(body)
     if(!fitsStrip(notice)) {
-      if(!title || !runPreviewLimitShownRef.current)
+      if(!isRun || !runPreviewLimitShownRef.current)
         showLimitRefusal(body, 'ai')
-      return
-    }
-    const strip = {...notice, ...(title ? {title} : {}), dismissible: true}
-    if(inPanel)
-      setAIRowNotices(prev => ({...prev, [rowIndexes[0]]: strip}))
+    } else if(isNumber(panelRow))
+      setAIRowNotices(prev => ({...prev, [panelRow]: {...notice, dismissible: true}}))
     else
-      (title ? setAIRunNotice : setAITableNotice)({notice: strip, details: t(useSelected ? 'map_project.ai_rows_without_result_details_selected' : 'map_project.ai_rows_without_result_details', {
-        rows: formatRowNumbers(rowIndexes, {maxRanges: Infinity}),
-        scope: t(useSelected ? 'map_project.auto_match_scope_selected' : 'map_project.auto_match_scope_unmapped_proposed'),
-      })})
+      setAINotice({...forRows(notice, count), dismissible: true})
   }
 
   // Opens the at-limit dialog for a preview 403. During a bulk run it opens
@@ -4340,7 +4327,7 @@ const MapProject = () => {
     } else if(isNumber(rowId))
       refreshMapperQuotaCache()
     if(stopPhase === 'ai' && isNumber(rowId))
-      showAILimit(response, [rowId], {inPanel: options.inPanel})
+      showAILimit(response, {panelRow: options.inPanel ? rowId : undefined})
     else
       showLimitRefusal(response, stopPhase)
     return true
@@ -6345,12 +6332,14 @@ const MapProject = () => {
     if(isNumber(__index) && repoVersion && !alreadyAnalyzed && (v2?.recommendable_concepts?.length || 0) > 0) {
       if(isLimitStopped) {
         aiLimitRef.current.skip(__index)
+        markRecommend(-5)
         return null
       }
       if(!isBulk) {
         GAService.recordActionEvent('MapProject', 'ai_assistant_run', undefined, { mode: 'single' })
         closeAIRowNotice(__index)
-        setAITableNotice(null)
+        if(!inPanel)
+          setAINotice(null)
       }
       markRecommend(0)
       let rowData = prepareRow(__row, true, true)
@@ -6449,7 +6438,7 @@ const MapProject = () => {
         )
         let timestamp = moment().toDate()
         if(handlePreviewLimitError(response, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {
-          markRecommend(-3)
+          markRecommend(-5)
           log({created_at: timestamp, action: 'AIRecommendationLimitReached', extras: {model: requestedModel, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
           return -3
         }
@@ -6497,7 +6486,7 @@ const MapProject = () => {
         return 1
       } catch (err) {
         if(handlePreviewLimitError(err, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {
-          markRecommend(-3)
+          markRecommend(-5)
           log({created_at: moment().toDate(), action: 'AIRecommendationLimitReached', extras: {model: requestedModel, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
           return -3
         }
@@ -6809,13 +6798,12 @@ const MapProject = () => {
           </div>
         </Paper>
         {
-          (projectNotice || aiRunNotice || aiTableNotice) && !isConfigFormInline &&
+          (projectNotice || aiNotice) && !isConfigFormInline &&
             // As wide as what's visible, not as the rows, which scroll sideways on
             // a narrow screen
             <div ref={projectNoticeRef} className='col-xs-12 padding-0' style={{position: 'sticky', left: 0, zIndex: 1}}>
               {projectNotice && <LimitNotice size='strip' notice={projectNotice.notice} detail={projectNotice.detail} onDismiss={() => setProjectNotice(null)} />}
-              {aiRunNotice && <LimitNotice size='strip' notice={aiRunNotice.notice} details={aiRunNotice.details} onDismiss={() => setAIRunNotice(null)} />}
-              {aiTableNotice && <LimitNotice size='strip' notice={aiTableNotice.notice} details={aiTableNotice.details} onDismiss={() => setAITableNotice(null)} />}
+              {aiNotice && <LimitNotice size='strip' notice={aiNotice} onDismiss={() => setAINotice(null)} />}
             </div>
         }
         {

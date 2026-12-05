@@ -1,6 +1,5 @@
-// What a limit does to one Auto Match run's AI step: the rows it leaves
-// without a result, and the refusal to tell the user about, once, when the
-// step ends. A refusal scoped to its request skips its row, and another may
+// What a limit does to one Auto Match run's AI step: the rows it makes the AI
+// skip, and the refusal to tell the user about, once, when the step ends. A refusal scoped to its request skips its row, and another may
 // still go through. Any other stops the step, and the rest aren't asked.
 export const createAILimit = () => {
   const rows = new Set()
@@ -27,6 +26,6 @@ export const createAILimit = () => {
     getRowToAskAgain: () => answeredSince ? refusedRow : null,
     isStopped: () => stopped,
     getRefusal: () => rows.size ? refusal : null,
-    getRows: () => [...rows].sort((a, b) => a - b),
+    getCount: () => rows.size,
   }
 }

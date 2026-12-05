@@ -396,10 +396,6 @@
     "row_throttled": "Server busy: not matched yet. Retry later",
     "algorithm_throttled": "The server is busy, so this row wasn't matched this time. Nothing failed: run it again later.",
     "auto_match_rows_throttled": "The server was busy, so {{count}} input row(s) weren't matched: {{details}}. Nothing failed. Run AutoMatch on those rows again later to finish them.",
-    "ai_rows_without_result_one": "{{count}} row has no OCL AI Assistant result",
-    "ai_rows_without_result_other": "{{count}} rows have no OCL AI Assistant result",
-    "ai_rows_without_result_details": "Input rows: {{rows}}. To finish them later, run AutoMatch on {{scope}} with Retrieve candidates unticked.",
-    "ai_rows_without_result_details_selected": "Input rows: {{rows}}. To finish them later, select them and run AutoMatch on {{scope}} with Retrieve candidates unticked.",
     "auto_match_no_algorithms": "No matching algorithm is configured for this project, so AutoMatch can't retrieve candidates.",
     "auto_match_no_runnable_algorithms": "This project's matching algorithms aren't available to you, so AutoMatch can't retrieve candidates.",
     "auto_match_configure_algorithms": "Configure",
@@ -587,6 +583,7 @@
     "use_lexical_variants_description": "Expand $match search to include English spelling variants (e.g. color/colour, leukemia/leukaemia) when matching concept names.",
     "ai_recommendation_failed_retry": "OCL AI Assistant recommendation failed — click to retry",
     "ai_recommendation_running": "OCL AI Assistant recommendation running",
+    "ai_recommendation_skipped_retry": "OCL AI Assistant skipped this row — click to retry",
     "repo_url": "Repo URL",
     "repo_version": "Repo Version",
     "mapping_project": "Mapping project"
@@ -597,7 +594,6 @@
   },
   "unknown_error": "Unknown error",
   "limit_notice": {
-    "details": "Details",
     "fallback_title": "Request not completed",
     "read_only": "Read-only",
     "restricted": "Restricted",

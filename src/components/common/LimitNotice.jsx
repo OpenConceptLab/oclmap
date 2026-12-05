@@ -2,15 +2,12 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import Collapse from '@mui/material/Collapse'
 import DialogActions from '@mui/material/DialogActions'
 import DialogContent from '@mui/material/DialogContent'
 import IconButton from '@mui/material/IconButton'
 import LinearProgress from '@mui/material/LinearProgress'
 import Link from '@mui/material/Link'
 import Typography from '@mui/material/Typography'
-import DownIcon from '@mui/icons-material/ArrowDropDown'
-import UpIcon from '@mui/icons-material/ArrowDropUp'
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutlined'
 import CloseIcon from '@mui/icons-material/Close'
 import CorporateFareIcon from '@mui/icons-material/CorporateFare'
@@ -223,9 +220,8 @@ const FallbackDialog = ({open, onClose, detail, errorCode, capability}) => {
   )
 }
 
-const Strip = ({notice, detail, details, onDismiss, sx}) => {
+const Strip = ({notice, detail, onDismiss, sx}) => {
   const { t } = useTranslation()
-  const [open, setOpen] = React.useState(false)
   const colours = toneOf(getNoticeTone(notice))
   const frame = {display: 'flex', gap: 1.5, alignItems: 'flex-start', backgroundColor: colours.bg, borderBottom: '1px solid', borderColor: colours.border, px: 2, py: 1, ...sx}
   if(!notice)
@@ -255,23 +251,11 @@ const Strip = ({notice, detail, details, onDismiss, sx}) => {
         </Box>
         {text && <Typography sx={{fontSize: '13.5px', lineHeight: 1.45, color: 'surface.contrastText'}}>{text}</Typography>}
         {
-          (actions.length > 0 || notice.help || details) &&
+          (actions.length > 0 || notice.help) &&
             <Box sx={{display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap', mt: '3px'}}>
               {actions.map((action, i) => <ActionButton key={i} action={action} size='small' />)}
               {notice.help && <HelpLink help={notice.help} sx={{ml: 0.5}} />}
-              {
-                details &&
-                  <Button size='small' variant='text' color={open ? 'primary' : 'secondary'} endIcon={open ? <UpIcon fontSize='inherit' /> : <DownIcon fontSize='inherit' />} aria-expanded={open} onClick={() => setOpen(!open)} sx={{textTransform: 'none'}}>
-                    {t('limit_notice.details')}
-                  </Button>
-              }
             </Box>
-        }
-        {
-          details &&
-            <Collapse in={open}>
-              <Typography sx={{fontSize: '13.5px', lineHeight: 1.45, color: 'surface.contrastText', maxHeight: '120px', overflowY: 'auto'}}>{details}</Typography>
-            </Collapse>
         }
       </Box>
       {
@@ -284,11 +268,10 @@ const Strip = ({notice, detail, details, onDismiss, sx}) => {
   )
 }
 
-// size: 'dialog' (with open and onClose) or 'strip'. A strip can have the
-// app's own `details`, closed at first.
-const LimitNotice = ({size = 'dialog', notice, detail, details, open, onClose, onDismiss, errorCode, capability, sx}) => {
+// size: 'dialog' (with open and onClose) or 'strip'.
+const LimitNotice = ({size = 'dialog', notice, detail, open, onClose, onDismiss, errorCode, capability, sx}) => {
   if(size === 'strip')
-    return <Strip notice={notice} detail={detail} details={details} onDismiss={onDismiss} sx={sx} />
+    return <Strip notice={notice} detail={detail} onDismiss={onDismiss} sx={sx} />
   if(notice)
     return <NoticeDialog open={Boolean(open)} onClose={onClose} notice={notice} errorCode={errorCode} capability={capability} />
   return <FallbackDialog open={Boolean(open)} onClose={onClose} detail={detail} errorCode={errorCode} capability={capability} />

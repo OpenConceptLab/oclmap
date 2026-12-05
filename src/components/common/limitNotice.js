@@ -65,6 +65,13 @@ const toAction = action => {
   return link ? {...link, kind: pick(action.kind, ACTION_KINDS) || 'secondary'} : null
 }
 
+// The title for a run's rows, as {one, other}, with {count} where their number
+// goes (forRows)
+const toRowTitles = titles => {
+  const one = text(titles?.one), other = text(titles?.other)
+  return one && other ? {one, other} : null
+}
+
 // The payload with only the fields this slot knows, each in the shape it
 // renders. Null when there's no usable notice: it needs a title.
 export const normalizeNotice = payload => {
@@ -76,6 +83,7 @@ export const normalizeNotice = payload => {
   })
   if(!notice.title)
     return null
+  notice.title_rows = toRowTitles(payload.title_rows)
   notice.kind = pick(payload.kind, NOTICE_KINDS)
   notice.tone = pick(payload.tone, NOTICE_TONES)
   notice.scope_type = pick(payload.scope_type, SCOPE_TYPES)
@@ -124,6 +132,13 @@ export const getNoticeTone = notice => notice?.tone || notice?.meter?.tone || 'i
 // A notice of one statement, one line and the way out goes in a strip where
 // it's about. One with more to say opens the dialog.
 export const fitsStrip = notice => Boolean(notice) && !notice.meter && !notice.restricted && !notice.still_works
+
+// A row's notice, told for `count` rows of a run. The service sends the whole
+// sentence, and only the count is put in it here.
+export const forRows = (notice, count) => {
+  const title = notice.title_rows?.[count === 1 ? 'one' : 'other']
+  return title ? {...notice, title: title.replace('{count}', count.toLocaleString())} : notice
+}
 
 // The icon follows the notice's kind, then its tone
 export const getNoticeIcon = notice => {
