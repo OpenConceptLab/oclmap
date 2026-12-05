@@ -1776,8 +1776,9 @@ const MapProject = () => {
     })
   }
 
-  // What a save by hand is refused for. Autosave isn't: a saved project keeps
-  // its work whatever its settings lack (OpenConceptLab/ocl_online#841).
+  // What a save by hand is refused for. Autosave isn't refused for these: a
+  // saved project keeps its work whatever its settings lack
+  // (OpenConceptLab/ocl_online#841).
   const getMissingRequired = () => {
     const fields = compact([
       !owner && t('map_project.project_owner'),
@@ -1795,15 +1796,15 @@ const MapProject = () => {
     const isAutoSave = options.source === 'auto'
     if(isAutoSave && (!project?.id || readOnlyRef.current))
       return
+    // Only a missing version refuses an autosave; a refusal names all that's missing.
     const isVersionMissing = !repoVersion?.version_url || !selectedTargetRepoVersion
-    const errors = isAutoSave ? [] : getMissingRequired()
+    const errors = getMissingRequired()
     if(isVersionMissing)
       errors.push(t('map_project.target_repo_version_required', 'Select a target repository version before saving.'))
-    if(errors.length) {
+    if(isVersionMissing || (!isAutoSave && errors.length)) {
       setConfigure(true)
       setShowTargetRepoVersionError(isVersionMissing)
-      // An autosave refused for the version keeps a save by hand's fuller message.
-      setAlert(prev => isAutoSave && prev?.isRefusedSave ? prev : {message: errors.join(' '), severity: 'error', duration: 8, isRefusedSave: true})
+      setAlert({message: errors.join(' '), severity: 'error', duration: 8, isRefusedSave: true})
       return
     }
     // After the checks, so a refused save leaves a pending autosave to run.
