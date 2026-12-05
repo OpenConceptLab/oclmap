@@ -3364,6 +3364,11 @@ const MapProject = () => {
     event.stopPropagation()
     event.preventDefault()
     setAutoMatchScope(getSelectedRowIndexes().length ? 'selected' : (rowStatuses.unmapped.length ? 'unmapped' : 'all'))
+    applyAutoMatchAIDefault()
+    setMatchDialog(true)
+  }
+
+  const applyAutoMatchAIDefault = () => {
     if(inAIAssistantGroup) {
       const { runAI, applied } = getAutoMatchAIOnOpen({
         current: autoRunAIAnalysis,
@@ -3375,7 +3380,18 @@ const MapProject = () => {
       autoMatchAIDefaultAppliedRef.current = applied
       setAutoRunAIAnalysis(runAI)
     }
-    setMatchDialog(true)
+  }
+
+  // The project's logs can load after the dialog opened, and the box takes its
+  // default then, unless the user has already changed it.
+  React.useEffect(() => {
+    if(matchDialog && !autoMatchAIDefaultAppliedRef.current)
+      applyAutoMatchAIDefault()
+  }, [projectLogs])
+
+  const onAutoRunAIAnalysisChange = runAI => {
+    autoMatchAIDefaultAppliedRef.current = true
+    setAutoRunAIAnalysis(runAI)
   }
 
   const onAutoMatchConfigure = () => {
@@ -7039,7 +7055,7 @@ const MapProject = () => {
               setAutoMatchScope,
               selectedRowCount: selectedRowsCount,
               autoRunAIAnalysis,
-              setAutoRunAIAnalysis,
+              setAutoRunAIAnalysis: onAutoRunAIAnalysisChange,
               AIModels,
               AIModel,
               setAIModel,
