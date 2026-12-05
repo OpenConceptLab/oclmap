@@ -124,8 +124,7 @@ export const getAutoMatchAIOnOpen = ({ current = false, applied = false, logsLoa
 // user's quota for nothing. A single bad row doesn't stop the step.
 const AI_FAILURES_BEFORE_STOP = 2
 
-export const shouldStopAIStep = ({ quotaExhausted = false, failuresInARow = 0 } = {}) =>
-  quotaExhausted || failuresInARow >= AI_FAILURES_BEFORE_STOP
+export const shouldStopAIStep = ({ failuresInARow = 0 } = {}) => failuresInARow >= AI_FAILURES_BEFORE_STOP
 
 // The same key for every retry of one AI request: the AI Assistant charges a
 // key once, and serves a call that already succeeded again for free.
