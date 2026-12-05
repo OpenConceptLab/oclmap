@@ -83,8 +83,12 @@ export const suggestColumnLabels = (headers, validColumns, reserved = []) => {
   return suggestions
 }
 
-// AutoMatch compares names, so the form says when no column holds them.
-export const hasNameColumn = columns => columns.some(column => column.label?.toLowerCase() === 'name')
+// The fields that need a column before someone can save a project's settings:
+// AutoMatch compares names (OpenConceptLab/ocl_online#841).
+const REQUIRED_COLUMNS = ['Name']
+
+export const getMissingColumns = (columns, required = REQUIRED_COLUMNS) =>
+  required.filter(label => !columns.some(column => column.label?.toLowerCase() === label.toLowerCase()))
 
 /**
  * Returns a new columns array with one column's mapping changed. A change

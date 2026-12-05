@@ -84,7 +84,7 @@ import { buildPanelPayload } from './openConceptPanel'
 import LoaderDialog from '../common/LoaderDialog'
 import Error403 from '../errors/Error403'
 import { HEADERS, SEMANTIC_SEARCH_HEADERS, ROW_STATES, VIEWS, DECISION_TABS, ROW_STAGES, PROMPTS_KEY_DEFAULT, PROMPTS_ACTION_TYPE_DEFAULT, SCORES_COLOR } from './constants'
-import { updateColumnState, resuggestColumns, applyTemplateColumns } from './columnSuggestions'
+import { updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns } from './columnSuggestions'
 import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
@@ -1776,24 +1776,39 @@ const MapProject = () => {
     })
   }
 
+  // What a save by hand is refused for. Autosave isn't: a saved project keeps
+  // its work whatever its settings lack (OpenConceptLab/ocl_online#841).
+  const getMissingRequired = () => {
+    const fields = compact([
+      !owner && t('map_project.project_owner'),
+      !name && t('common.name'),
+      !file?.name && t('map_project.upload_file')
+    ])
+    const missingColumns = file?.name ? getMissingColumns(columns) : []
+    return compact([
+      fields.length && t('map_project.missing_required_field', {names: fields.join(', ')}),
+      missingColumns.length && t('map_project.missing_required_column_mapping', {names: missingColumns.join(', ')})
+    ])
+  }
+
   const onSave = (options = {}) => {
     const isAutoSave = options.source === 'auto'
     if(isAutoSave && (!project?.id || readOnlyRef.current))
       return
-    if(!isAutoSave)
-      autosaveSchedulerRef.current.cancel()
-    if(!repoVersion?.version_url || !selectedTargetRepoVersion) {
+    const isVersionMissing = !repoVersion?.version_url || !selectedTargetRepoVersion
+    const errors = isAutoSave ? [] : getMissingRequired()
+    if(isVersionMissing)
+      errors.push(t('map_project.target_repo_version_required', 'Select a target repository version before saving.'))
+    if(errors.length) {
       setConfigure(true)
-      setShowTargetRepoVersionError(true)
-      setAlert({
-        message: t(
-          'map_project.target_repo_version_required',
-          'Select a target repository version before saving.'
-        ),
-        severity: 'error',
-        duration: 8
-      })
+      setShowTargetRepoVersionError(isVersionMissing)
+      setAlert({message: errors.join(' '), severity: 'error', duration: 8, isRefusedSave: true})
       return
+    }
+    // After the checks, so a refused save leaves a pending autosave to run.
+    if(!isAutoSave) {
+      autosaveSchedulerRef.current.cancel()
+      setAlert(prev => prev?.isRefusedSave ? false : prev)
     }
     const rowLogsForSave = options.logs || logsRef.current
     const projectLogsForSave = options.projectLogs || projectLogsRef.current
@@ -6622,6 +6637,30 @@ const MapProject = () => {
         loadingProject &&
           <LoaderDialog open message={t('map_project.loading_project')}/>
       }
+      <Snackbar
+        open={Boolean(alert?.message)}
+        autoHideDuration={alertDuration}
+        onClose={onAlertClose}
+        anchorOrigin={{vertical: 'top', horizontal: 'center'}}
+      >
+        <Alert
+          severity={alert?.severity || 'error'}
+          onClose={onAlertClose}
+          action={
+            <IconButton
+              aria-label="close"
+              color="inherit"
+              size="small"
+              onClick={() => setAlert(false)}
+            >
+              <CloseIcon fontSize="inherit" />
+            </IconButton>
+          }
+          sx={{ width: '100%' }}
+        >
+          {alert?.message}
+        </Alert>
+      </Snackbar>
       <Split
         sizes={getSplitWidths()}
         minSize={isSplitView ? 200 : 1000}
@@ -6830,30 +6869,6 @@ const MapProject = () => {
                 onSearchTextChange={setSearchText}
                 searchValue={headerRowSearch}
               />
-              <Snackbar
-                open={Boolean(alert?.message)}
-                autoHideDuration={alertDuration}
-                onClose={onAlertClose}
-                anchorOrigin={{vertical: 'top', horizontal: 'center'}}
-              >
-                <Alert
-                  severity={alert?.severity || 'error'}
-                  onClose={onAlertClose}
-                  action={
-                    <IconButton
-                      aria-label="close"
-                      color="inherit"
-                      size="small"
-                      onClick={() => setAlert(false)}
-                    >
-                      <CloseIcon fontSize="inherit" />
-                    </IconButton>
-                  }
-                  sx={{ width: '100%' }}
-                >
-                  {alert?.message}
-                </Alert>
-              </Snackbar>
               <div
                 style={{ width: '100%', height: `calc(var(--app-height) - ${getGridHeightFactor()}px)` }}
                 onPointerDownCapture={handleGridPointerDownCapture}

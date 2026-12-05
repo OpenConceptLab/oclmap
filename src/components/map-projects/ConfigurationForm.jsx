@@ -38,7 +38,6 @@ import RepoSearchAutocomplete from '../repos/RepoSearchAutocomplete'
 import RepoVersionSearchAutocomplete from '../repos/RepoVersionSearchAutocomplete'
 import CloseIconButton from '../common/CloseIconButton';
 import ColumnMapTable from './ColumnMapTable'
-import { hasNameColumn } from './columnSuggestions'
 import ScoreConfiguration from './ScoreConfiguration'
 import { SCORES_COLOR } from './constants'
 import FilterTable from './FilterTable'
@@ -222,10 +221,11 @@ const ConfigurationForm = ({ project, handleFileUpload, file, owner, setOwner, n
         disabled={locked || Boolean(project?.id && project.input_file_name)}
       >
         {
-          file?.name ? file.name : t('map_project.upload_file')
+          file?.name ? file.name : <>{t('map_project.upload_file')}<span aria-hidden='true'>&nbsp;*</span></>
         }
         <VisuallyHiddenInput
           type="file"
+          required
           accept=".xlsx, .xls, .csv"
           onChange={handleFileUpload}
         />
@@ -554,12 +554,6 @@ const ConfigurationForm = ({ project, handleFileUpload, file, owner, setOwner, n
               disabled={locked}
             />
             </LockedFields>
-            {
-              !hasNameColumn(columns) &&
-                <FormHelperText sx={{marginTop: '4px', marginLeft: '8px', color: 'warning.main'}}>
-                  {t('map_project.no_name_column')}
-                </FormHelperText>
-            }
           </>
       }
       {
@@ -611,7 +605,7 @@ const ConfigurationForm = ({ project, handleFileUpload, file, owner, setOwner, n
         sx={{textTransform: 'none', margin: '20px 5px 5px 0px'}}
         startIcon={lock ? <LockMark /> : <SaveIcon />}
         onClick={onSave}
-        disabled={locked || !name || !file?.name || !owner || hasConfigErrors || hasAccessErrors}
+        disabled={locked || hasConfigErrors || hasAccessErrors}
         loading={isSaving}
         loadingPosition="start"
       >

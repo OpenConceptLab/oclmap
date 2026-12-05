@@ -7,7 +7,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns, hasNameColumn } from '../columnSuggestions.js'
+import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns } from '../columnSuggestions.js'
 
 const BASE = [
   {label: 'ID'},
@@ -212,13 +212,18 @@ test('applyTemplateColumns leaves unmatched columns as suggestions and ignores a
   assert.deepEqual(applyTemplateColumns(uploaded, [{label: 'Name', original: 'Component'}]), uploaded)
 })
 
-test('hasNameColumn: only a column whose mapped field is Name counts', () => {
-  const names = headers => hasNameColumn(upload(headers))
-  assert.equal(names(['Local Code', 'Diagnosis']), true)
-  assert.equal(names(['Name']), true)
-  assert.equal(names(['name']), true)
-  assert.equal(names(['Local Code', 'Synonyms']), false)
-  assert.equal(hasNameColumn(updateColumnState(upload(['Diagnosis']), 0, null)), false)
-  assert.equal(hasNameColumn([]), false)
-  assert.equal(hasNameColumn([{label: undefined}]), false)
+test('getMissingColumns: a save needs a column mapped to Name', () => {
+  const missing = headers => getMissingColumns(upload(headers))
+  assert.deepEqual(missing(['Local Code', 'Diagnosis']), [])
+  assert.deepEqual(missing(['Name']), [])
+  assert.deepEqual(missing(['name']), [])
+  assert.deepEqual(missing(['Local Code', 'Synonyms']), ['Name'])
+  assert.deepEqual(getMissingColumns(updateColumnState(upload(['Diagnosis']), 0, null)), ['Name'])
+  assert.deepEqual(getMissingColumns([]), ['Name'])
+  assert.deepEqual(getMissingColumns([{label: undefined}]), ['Name'])
+})
+
+test('getMissingColumns: any other column can be required too', () => {
+  const columns = upload(['Local Code', 'Diagnosis'])
+  assert.deepEqual(getMissingColumns(columns, ['Name', 'Synonyms', 'Property: SYSTEM']), ['Synonyms', 'Property: SYSTEM'])
 })
