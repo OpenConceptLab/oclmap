@@ -1781,7 +1781,7 @@ const MapProject = () => {
   const getMissingRequired = () => {
     const fields = compact([
       !owner && t('map_project.project_owner'),
-      !name && t('common.name'),
+      !name?.trim() && t('common.name'),
       !file?.name && t('map_project.upload_file')
     ])
     const missingColumns = file?.name ? getMissingColumns(columns) : []
@@ -1802,7 +1802,8 @@ const MapProject = () => {
     if(errors.length) {
       setConfigure(true)
       setShowTargetRepoVersionError(isVersionMissing)
-      setAlert({message: errors.join(' '), severity: 'error', duration: 8, isRefusedSave: true})
+      // An autosave refused for the version keeps a save by hand's fuller message.
+      setAlert(prev => isAutoSave && prev?.isRefusedSave ? prev : {message: errors.join(' '), severity: 'error', duration: 8, isRefusedSave: true})
       return
     }
     // After the checks, so a refused save leaves a pending autosave to run.
@@ -3382,12 +3383,13 @@ const MapProject = () => {
     }
   }
 
-  // The project's logs can load after the dialog opened, and the box takes its
-  // default then, unless the user has already changed it.
+  // The project's logs, and the user's access to the OCL AI Assistant, can load
+  // after the dialog opened. The box takes its default then, unless the user
+  // has already changed it.
   React.useEffect(() => {
     if(matchDialog && !autoMatchAIDefaultAppliedRef.current)
       applyAutoMatchAIDefault()
-  }, [projectLogs])
+  }, [projectLogs, inAIAssistantGroup])
 
   const onAutoRunAIAnalysisChange = runAI => {
     autoMatchAIDefaultAppliedRef.current = true
