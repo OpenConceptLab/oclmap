@@ -1813,7 +1813,6 @@ const MapProject = () => {
     // After the checks, so a refused save leaves a pending autosave to run.
     if(!isAutoSave) {
       autosaveSchedulerRef.current.cancel()
-      setShowRequiredErrors(false)
       setAlert(prev => prev?.isRefusedSave ? false : prev)
     }
     const rowLogsForSave = options.logs || logsRef.current
@@ -1906,6 +1905,7 @@ const MapProject = () => {
       const status = response?.response?.status || response?.status
       const errorData = response?.response?.data || (response?.data?.id ? null : response?.data)
       if(response?.data?.id) {
+        setShowRequiredErrors(false)
         const saveLog = {
           action: isAutoSave ? 'Auto Saved' : (isUpdate ? 'Updated' : 'Created'),
           description: isAutoSave ? t('map_project.auto_saved_changes') : undefined,
