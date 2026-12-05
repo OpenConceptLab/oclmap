@@ -551,8 +551,9 @@ const MapProject = () => {
   // repo state
   const [repo, setRepo] = React.useState(false)
   const [repoVersion, setRepoVersion] = React.useState(false)
-  // Version shows its error only after a save without one.
-  const [showTargetRepoVersionError, setShowTargetRepoVersionError] = React.useState(false)
+  // A required field that's empty shows its error after a save it refused,
+  // until a save goes through.
+  const [showRequiredErrors, setShowRequiredErrors] = React.useState(false)
   const [mappedSources, setMappedSources] = React.useState([])
   const [bridgeMappedSources, setBridgeMappedSources] = React.useState({})
   // One read of each version's list, shared by the target and the bridge probe.
@@ -1776,18 +1777,21 @@ const MapProject = () => {
     })
   }
 
-  // What a save by hand is refused for. Autosave isn't refused for these: a
-  // saved project keeps its work whatever its settings lack
-  // (OpenConceptLab/ocl_online#841).
-  const getMissingRequired = () => {
+  // What's missing for a save, in the form's order, as the messages it's
+  // refused with (OpenConceptLab/ocl_online#841). A save needs the version, not
+  // the repository's details, so Repository counts only when the version is
+  // missing too.
+  const getMissingRequired = isVersionMissing => {
     const fields = compact([
       !owner && t('map_project.project_owner'),
       !name?.trim() && t('common.name'),
-      !file?.name && t('map_project.upload_file')
+      !file?.name && t('map_project.upload_file'),
+      isVersionMissing && !repo?.url && t('map_project.repository'),
+      isVersionMissing && t('common.version')
     ])
     const missingColumns = file?.name ? getMissingColumns(columns) : []
     return compact([
-      fields.length && t('map_project.missing_required_field', {names: fields.join(', ')}),
+      fields.length && t('map_project.missing_required_field', {count: fields.length, names: fields.join(', ')}),
       missingColumns.length && t('map_project.missing_required_column_mapping', {names: missingColumns.join(', ')})
     ])
   }
@@ -1796,20 +1800,20 @@ const MapProject = () => {
     const isAutoSave = options.source === 'auto'
     if(isAutoSave && (!project?.id || readOnlyRef.current))
       return
-    // Only a missing version refuses an autosave; a refusal names all that's missing.
+    // Only a missing version refuses an autosave, and a saved project keeps its
+    // work whatever else its settings lack. A refusal names all that's missing.
     const isVersionMissing = !repoVersion?.version_url || !selectedTargetRepoVersion
-    const errors = getMissingRequired()
-    if(isVersionMissing)
-      errors.push(t('map_project.target_repo_version_required', 'Select a target repository version before saving.'))
+    const errors = getMissingRequired(isVersionMissing)
     if(isVersionMissing || (!isAutoSave && errors.length)) {
       setConfigure(true)
-      setShowTargetRepoVersionError(isVersionMissing)
+      setShowRequiredErrors(true)
       setAlert({message: errors.join(' '), severity: 'error', duration: 8, isRefusedSave: true})
       return
     }
     // After the checks, so a refused save leaves a pending autosave to run.
     if(!isAutoSave) {
       autosaveSchedulerRef.current.cancel()
+      setShowRequiredErrors(false)
       setAlert(prev => prev?.isRefusedSave ? false : prev)
     }
     const rowLogsForSave = options.logs || logsRef.current
@@ -2347,7 +2351,6 @@ const MapProject = () => {
 
   const onRepoVersionChange = (version, isRestored=false) => {
     setRepoVersion(version || false)
-    setShowTargetRepoVersionError(false)
     // A slower read of an earlier version doesn't overwrite this one's list.
     stopTargetMappedSourcesRef.current()
     stopTargetMappedSourcesRef.current = () => {}
@@ -6545,7 +6548,7 @@ const MapProject = () => {
       onRepoChange={onRepoChange}
       repoVersion={repoVersion}
       setRepoVersion={onRepoVersionChange}
-      showTargetRepoVersionError={showTargetRepoVersionError}
+      showRequiredErrors={showRequiredErrors}
       mappedSources={mappedSources}
       targetSourcesFromRows={targetSourcesFromRows}
       versions={versions}
