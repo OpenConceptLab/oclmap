@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  getPreviewEligibleRowIndexes, getRowsToProcess, spendsMatchQuota, takeRunRows, clearRunRowStatuses, shouldStopAIStep,
+  getPreviewEligibleRowIndexes, getRowsToProcess, spendsMatchQuota, takeRunRows, clearRunRowStatuses, shouldStopAIStep, createAILimit,
   getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, RERANK_LOOKUP_WAIT_MS, AI_LOOKUP_WAIT_MS, isScispacyWarmingUp, RERANK_MAX_IN_FLIGHT,
   countAIOnlyRows, getAutoMatchBlocker, getAutoMatchAIDefault, getAutoMatchAIOnOpen, canRunAlgorithm
 } from '../autoMatchRows.js'
@@ -429,4 +429,59 @@ test('getAutoMatchAIOnOpen: later opens keep what the user left', () => {
 test('getAutoMatchAIOnOpen: aiOnByDefault false opens it unticked every time', () => {
   assert.deepEqual(getAutoMatchAIOnOpen({ current: false, logsLoaded: true, projectLogs: [], aiOnByDefault: false }), { runAI: false, applied: true })
   assert.deepEqual(getAutoMatchAIOnOpen({ current: true, applied: true, logsLoaded: true, aiOnByDefault: false }), { runAI: false, applied: true })
+})
+
+const refusal = (scope, used) => ({error_code: 'example_limit_reached', capability: 'example', scope, used})
+
+test('createAILimit: a run that meets no limit has nothing to tell', () => {
+  const limit = createAILimit()
+  assert.equal(limit.isStopped(), false)
+  assert.equal(limit.getRefusal(), null)
+  assert.equal(limit.getCount(), 0)
+})
+
+test('createAILimit: a refusal scoped to its request skips its row only, and the latest one is told', () => {
+  const limit = createAILimit()
+  limit.refuse(refusal('request', 10), 11)
+  limit.refuse(refusal('request', 25), 4)
+  assert.equal(limit.isStopped(), false)
+  assert.equal(limit.getCount(), 2)
+  assert.equal(limit.getRefusal().used, 25)
+})
+
+test('createAILimit: any other refusal stops the step, and the rows it leaves unasked count too', () => {
+  for(const scope of ['account', undefined]) {
+    const limit = createAILimit()
+    limit.refuse(refusal('request', 10), 0)
+    limit.refuse(refusal(scope, 30), 2)
+    assert.equal(limit.isStopped(), true)
+    limit.skip(3)
+    limit.skip(10)
+    assert.equal(limit.getCount(), 4)
+    assert.equal(limit.getRefusal().used, 30)
+  }
+})
+
+test('createAILimit: a row that goes through after the last refusal has that row asked for again, for the current count', () => {
+  const limit = createAILimit()
+  limit.answer(0)
+  assert.equal(limit.getRowToAskAgain(), null)
+  limit.refuse(refusal('request', 10), 1)
+  assert.equal(limit.getRowToAskAgain(), null)
+  limit.answer(2)
+  assert.equal(limit.getRowToAskAgain(), 1)
+
+  limit.refuse(refusal('request', 18), 1)
+  assert.equal(limit.getRowToAskAgain(), null)
+  assert.equal(limit.getRefusal().used, 18)
+  assert.equal(limit.getCount(), 1)
+})
+
+test('createAILimit: when the row asked for again goes through, and no other was left, there\'s nothing to tell', () => {
+  const limit = createAILimit()
+  limit.refuse(refusal('request', 10), 1)
+  limit.answer(2)
+  limit.answer(1)
+  assert.equal(limit.getCount(), 0)
+  assert.equal(limit.getRefusal(), null)
 })
