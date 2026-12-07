@@ -147,7 +147,7 @@ const AutoMatchDialog = ({
 
   // Selected algorithms that need their API token entered before this run.
   const apiTokenNeededAlgos = getAPITokenNeededAlgos(runnableAlgos, retrieveCandidates)
-  // Each id once, should two algorithms share one.
+  // Each id once, should two algorithms share one; the count stays the algorithms'.
   const apiTokenNeededIds = uniq(apiTokenNeededAlgos.map(algo => algo.id))
 
   const blocker = getAutoMatchBlocker({
@@ -164,7 +164,7 @@ const AutoMatchDialog = ({
     no_algorithms: t(inAIAssistantGroup ? 'map_project.auto_match_blocked_no_algorithms_ai_v2' : 'map_project.auto_match_blocked_no_algorithms'),
     no_step: t(inAIAssistantGroup ? 'map_project.auto_match_blocked_no_step_ai_v2' : 'map_project.auto_match_blocked_no_step'),
     no_ai_rows: t('map_project.auto_match_blocked_no_ai_rows'),
-    api_token_needed: t('map_project.auto_match_blocked_api_token_needed', {count: apiTokenNeededIds.length, names: apiTokenNeededIds}),
+    api_token_needed: t('map_project.auto_match_blocked_api_token_needed', {count: apiTokenNeededAlgos.length, names: apiTokenNeededIds}),
     lookup_token_needed: t('map_project.auto_match_blocked_lookup_token_needed'),
   }
   // Every token the run is missing is said at once, so one visit to the
