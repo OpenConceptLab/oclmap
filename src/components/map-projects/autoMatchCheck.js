@@ -34,4 +34,13 @@ export const getMaxRunRows = run => null
 // eslint-disable-next-line no-unused-vars
 export const getMapperSettings = user => ({batchSize: 1000, concurrentRequests: 50})
 
+// The `user` above, given {user, ownerAccess, isSaved}: the signed-in person,
+// what the API said about the project's owner (common/ownerAccess.js), or null
+// when it said nothing, and whether the project is saved. Here, the owner's
+// capabilities and permissions as the API sent them.
+// eslint-disable-next-line no-unused-vars
+export const getProjectUser = ({user, ownerAccess, isSaved}) => user && ownerAccess ? {
+  ...user, capabilities: ownerAccess.capabilities, permissions: ownerAccess.permissions, ownerAccess
+} : user
+
 export default useAutoMatchCheck

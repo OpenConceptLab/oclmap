@@ -91,7 +91,7 @@ import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
 import DataGridControls from './DataGridControls'
 import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, spendsMatchQuota, shouldStopAIStep, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
-import { aiOnByDefault, getMaxRunRows, getMapperSettings } from '@openconceptlab/oclmap-extensions'
+import { aiOnByDefault, getMaxRunRows, getMapperSettings, getProjectUser } from '@openconceptlab/oclmap-extensions'
 import { createAutosaveScheduler, createLatestSender, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
 import { blockLeaving, continueLeaving, createEditTracker, createRunClosers, getRunLeaveMessageKey, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
 import { editProposed, getColumnsSnapshot } from './unsavedEdits'
@@ -118,7 +118,7 @@ import { EditLockContext, LockMark, LockTooltip } from '../common/NoticeLock'
 import useResourceNotice from '../common/useResourceNotice'
 import { createReadOnlyLock } from './readOnlyLock'
 import { toLimitRefusal } from '../common/limitNotice.js'
-import { getAvailableOwner, withOwnerAccess } from '../common/ownerAccess.js'
+import { getAvailableOwner } from '../common/ownerAccess.js'
 import { useOwnerAccess, useProjectOwners } from '../common/useOwnerAccess.js'
 import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
@@ -205,12 +205,13 @@ const MapProject = () => {
   const [project, setProject] = React.useState(null)
   const [name, setName] = React.useState('')
   const [owner, setOwner] = React.useState(signedInUser?.url)
-  // The project's own limits and permissions, not the person's, when its owner
-  // has any: `user` is the person as they are on this project
-  // (OpenConceptLab/ocl_online#654). A saved project goes by the owner it has.
+  // What the API gives the person on the project's owner, not on their own
+  // account, when it gives anything: `user` is the person as they are on this
+  // project (getProjectUser, OpenConceptLab/ocl_online#654). A saved project goes
+  // by the owner it has.
   const projectOwnerURL = project?.owner_url || (params.projectId ? `/${params.ownerType}/${params.owner}/` : owner)
   const ownerAccess = useOwnerAccess(projectOwnerURL, mapperQuotaCacheVersion)
-  const user = withOwnerAccess(signedInUser, ownerAccess, Boolean(params.projectId))
+  const user = getProjectUser({user: signedInUser, ownerAccess, isSaved: Boolean(params.projectId)})
   const isOwnerPending = ownerAccess === undefined
   const projectOwners = useProjectOwners()
   const [description, setDescription] = React.useState('')
@@ -3396,7 +3397,7 @@ const MapProject = () => {
     const maxRows = getMaxRunRows({
       matchAlgorithmCount: filter(algos, algo => spendsMatchQuota(algo, {canBridge})).length,
       // read again: another tab may have used some since this one last rendered
-      user: withOwnerAccess(getCurrentUser(), ownerAccess, Boolean(params.projectId))
+      user: getProjectUser({user: getCurrentUser(), ownerAccess, isSaved: Boolean(params.projectId)})
     })
     const firstRows = takeRunRows(scopeRows, maxRows)
     const isAIOnly = !algos.length && Boolean(inAIAssistantGroup && autoRunAIAnalysis)
