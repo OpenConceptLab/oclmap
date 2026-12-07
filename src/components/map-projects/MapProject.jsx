@@ -210,7 +210,9 @@ const MapProject = () => {
   // project (getProjectUser, OpenConceptLab/ocl_online#654). A saved project goes
   // by the owner it has.
   const projectOwnerURL = project?.owner_url || (params.projectId ? `/${params.ownerType}/${params.owner}/` : owner)
-  const ownerAccess = useOwnerAccess(projectOwnerURL, mapperQuotaCacheVersion)
+  // asked again with each new count, and each time the AutoMatch dialog opens
+  const [ownerAccessAsked, setOwnerAccessAsked] = React.useState(0)
+  const ownerAccess = useOwnerAccess(projectOwnerURL, `${mapperQuotaCacheVersion}.${ownerAccessAsked}`)
   const user = getProjectUser({user: signedInUser, ownerAccess, isSaved: Boolean(params.projectId)})
   const isOwnerPending = ownerAccess === undefined
   const projectOwners = useProjectOwners()
@@ -351,10 +353,11 @@ const MapProject = () => {
 
   const [matchDialog, setMatchDialog] = React.useState(false)
   // An organization's counts are shared with its members, so they're asked for
-  // again each time the AutoMatch dialog opens on its project.
+  // again each time the AutoMatch dialog opens on its project. Only the
+  // organization's: the person's own stay as their tabs keep them.
   React.useEffect(() => {
     if(matchDialog && ownerAccess)
-      refreshMapperQuotaCache({usage: false})
+      setOwnerAccessAsked(asked => asked + 1)
   }, [matchDialog])
   const [autoRetrieveCandidates, setAutoRetrieveCandidates] = React.useState(true)
   const [showItem, setShowItem] = React.useState(false)
