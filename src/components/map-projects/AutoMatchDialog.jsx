@@ -26,10 +26,13 @@ import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
 import map from 'lodash/map'
 
 import CloseIconButton from '../common/CloseIconButton'
+import LimitNotice from '../common/LimitNotice.jsx'
+import { normalizeNotice } from '../common/limitNotice.js'
 import TagCountLabel from '../common/TagCountLabel'
 import RepoChip from '../repos/RepoVersionChip'
 import AIAssistantSelectorPanel from './AIAssistantSelectorPanel'
 import { getAutoMatchBlocker } from './autoMatchRows'
+import useOffWhileUnavailable from './useOffWhileUnavailable'
 // A private package can fill this checkpoint in; see autoMatchCheck.js.
 import useAutoMatchCheck from '@openconceptlab/oclmap-extensions'
 
@@ -115,6 +118,9 @@ const AutoMatchDialog = ({
     open, autoMatchScope, rowsToMatchCount, totalRows, retrieveCandidates, matchAlgorithmCount,
     runAI, isAIOnly, aiRowsToAnalyse, inAIAssistantGroup, aiAssistant, user
   })
+
+  const aiUnavailable = Boolean(check.aiUnavailable)
+  const isAITurnedOff = useOffWhileUnavailable({open, unavailable: aiUnavailable, checked: autoRunAIAnalysis, setChecked: setAutoRunAIAnalysis})
 
   React.useEffect(() => {
     if (autoMatchScope === 'unmapped' && !hasUnmappedRows) {
@@ -312,6 +318,7 @@ const AutoMatchDialog = ({
             <FormControl sx={{marginTop: '8px', width: '100%'}}>
               <FormControlLabel
                 sx={{marginRight: 0}}
+                disabled={aiUnavailable}
                 control={
                   <Checkbox
                     checked={autoRunAIAnalysis}
@@ -343,7 +350,9 @@ const AutoMatchDialog = ({
           notices.length > 0 &&
             <Box sx={{display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '12px'}}>
               {
-                notices.map(notice => (
+                notices.map(notice => notice.notice ? (
+                  <LimitNotice key={notice.key} size='strip' notice={normalizeNotice(notice.notice)} sx={{borderBottom: 'none', borderRadius: '4px'}} />
+                ) : (
                   <Alert
                     key={notice.key}
                     severity={notice.severity}
@@ -387,7 +396,7 @@ const AutoMatchDialog = ({
               endIcon={<DoubleArrowIcon />}
               disabled={isDisabled}
               aria-describedby={targetRepoStatusId}
-              onClick={event => onSubmit(event, retrieveCandidates ? map(runnableAlgos, val => val?.id) : [])}
+              onClick={event => onSubmit(event, retrieveCandidates ? map(runnableAlgos, val => val?.id) : [], {aiTurnedOff: isAITurnedOff()})}
             >
               {t('common.submit')}
             </Button>
