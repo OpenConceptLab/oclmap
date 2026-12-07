@@ -1,10 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import babel from '@babel/core'
 
 const {
   getOwnerAccessRequest, getProjectOwnersRequest, toOwnerAccess, toProjectOwners, withProjectOwners,
 } = await import('../capabilityNote.js')
 const { getProjectUser } = await import('../../map-projects/autoMatchCheck.js')
+
+// utils.js can't be loaded here (it has JSX, and its imports have no
+// extensions), so its getAvailableOwner is read from its source and loaded as
+// a module of its own.
+const loadFromSource = async (path, name) => {
+  const source = readFileSync(new URL(path, import.meta.url), 'utf8')
+  const ast = babel.parseSync(source, {babelrc: false, configFile: false, parserOpts: {plugins: ['jsx']}})
+  // only the top-level `export const`, the one the app imports
+  const declarator = ast.program.body
+    .filter(node => node.type === 'ExportNamedDeclaration' && node.declaration?.type === 'VariableDeclaration')
+    .flatMap(node => node.declaration.declarations)
+    .find(node => node.id.name === name && node.init)
+  assert.ok(declarator, `${path} exports ${name}`)
+  const code = source.slice(declarator.init.start, declarator.init.end)
+  return (await import(`data:text/javascript,${encodeURIComponent(`export default ${code}`)}`)).default
+}
+const getAvailableOwner = await loadFromSource('../../../common/utils.js', 'getAvailableOwner')
 
 const API = {baseURL: 'https://api.example.org/', token: 'personal-token'}
 const headers = {Authorization: 'Token personal-token'}
@@ -59,6 +78,12 @@ test('an organization is available only when the API says so, and the reason is 
   })
   for(const data of [null, undefined, 'text', {}, {owners: null}, {owners: []}])
     assert.equal(toProjectOwners(data), null, JSON.stringify(data))
+})
+
+test('the first organization that can own one', () => {
+  assert.equal(getAvailableOwner({'/orgs/A/': {available: false}, '/orgs/B/': {available: true}, '/orgs/C/': {available: true}}), '/orgs/B/')
+  for(const owners of [null, undefined, {}, {'/orgs/A/': {available: false}}])
+    assert.equal(getAvailableOwner(owners), null)
 })
 
 test('an organization joined since signing in is listed too', () => {
