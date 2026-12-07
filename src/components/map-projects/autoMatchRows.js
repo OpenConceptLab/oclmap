@@ -1,3 +1,5 @@
+import React from 'react'
+
 export const getPreviewEligibleRowIndexes = (rows, preview) => {
   if(!Array.isArray(rows))
     return []
@@ -115,6 +117,26 @@ export const getAutoMatchAIOnOpen = ({ current = false, applied = false, logsLoa
   const useDefault = logsLoaded && !applied
   const runAI = useDefault ? getAutoMatchAIDefault(projectLogs, true) : Boolean(current)
   return {runAI: Boolean(aiOnByDefault) && runAI, applied: applied || useDefault}
+}
+
+// Keeps a box off while what it turns on is unavailable, and puts it back as
+// the user left it once that's available again. Before paint, so it never
+// shows ticked while it's unavailable. Returns a function that says whether
+// it's off for that reason now, and not by the user's choice.
+export const useOffWhileUnavailable = ({open, unavailable, checked, setChecked}) => {
+  const wasCheckedRef = React.useRef(false)
+  React.useLayoutEffect(() => {
+    if(!open)
+      return
+    if(unavailable && checked) {
+      wasCheckedRef.current = true
+      setChecked(false)
+    } else if(!unavailable && wasCheckedRef.current) {
+      wasCheckedRef.current = false
+      setChecked(true)
+    }
+  }, [open, unavailable, checked])
+  return () => wasCheckedRef.current
 }
 
 // How many consecutive rows may fail, for a reason other than AI quota, before

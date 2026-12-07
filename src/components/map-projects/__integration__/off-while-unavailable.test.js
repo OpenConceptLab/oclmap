@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import React from 'react'
 import { act, cleanup, renderHook } from '@testing-library/react'
 
-import useOffWhileUnavailable from '../useOffWhileUnavailable.js'
+import { useOffWhileUnavailable } from '../autoMatchRows.js'
 
 afterEach(cleanup)
 
