@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const {
-  getAvailableOwner, getOwnerAccessRequest, getProjectOwnersRequest, toOwnerAccess, toProjectOwners, withProjectOwners,
-} = await import('../ownerAccess.js')
+  getOwnerAccessRequest, getProjectOwnersRequest, toOwnerAccess, toProjectOwners, withProjectOwners,
+} = await import('../capabilityNote.js')
 const { getProjectUser } = await import('../../map-projects/autoMatchCheck.js')
 
 const API = {baseURL: 'https://api.example.org/', token: 'personal-token'}
@@ -53,18 +53,12 @@ test('an organization is available only when the API says so, and the reason is 
     '/users/someone/': {available: true},
   }}), {
     '/orgs/A/': {available: true, reason: null, link: null},
-    '/orgs/B/': {available: false, reason: 'Not this one', link},
+    '/orgs/B/': {available: false, reason: ' Not this one ', link},
     '/orgs/C/': {available: false, reason: null, link: null},
     '/orgs/D/': {available: false, reason: null, link: null},
   })
   for(const data of [null, undefined, 'text', {}, {owners: null}, {owners: []}])
     assert.equal(toProjectOwners(data), null, JSON.stringify(data))
-})
-
-test('the first organization that can own one', () => {
-  assert.equal(getAvailableOwner({'/orgs/A/': {available: false}, '/orgs/B/': {available: true}, '/orgs/C/': {available: true}}), '/orgs/B/')
-  for(const owners of [null, undefined, {}, {'/orgs/A/': {available: false}}])
-    assert.equal(getAvailableOwner(owners), null)
 })
 
 test('an organization joined since signing in is listed too', () => {

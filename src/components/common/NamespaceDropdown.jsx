@@ -17,7 +17,7 @@ import { getCurrentUser, getCurrentUserOrgs } from '../../common/utils';
 import UserIcon from '../users/UserIcon';
 import OrgIcon from '../orgs/OrgIcon';
 import { LockMark } from './NoticeLock'
-import { withProjectOwners } from './ownerAccess'
+import { withProjectOwners } from './capabilityNote'
 
 
 // An owner that can't be chosen is listed, locked, with why on hover, on tap and

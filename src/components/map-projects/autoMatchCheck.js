@@ -8,7 +8,7 @@
 //  aiAssistant, user}
 // where user is the signed-in person with the capabilities and permissions they
 // have on this project, and user.ownerAccess what the API said about its owner,
-// when it did (ownerAccess.js). aiAssistant is {usage, projectId, apiURL}: what the connected OCL AI
+// when it did (capabilityNote.js). aiAssistant is {usage, projectId, apiURL}: what the connected OCL AI
 // Assistant last reported for the open project ({meter, used}, or null), the
 // project's id (none until it's saved) and the OCL API the user is signed in
 // to. It returns {summary: ReactNode | null, notices: [{key, severity, text,
@@ -35,7 +35,7 @@ export const getMaxRunRows = run => null
 export const getMapperSettings = user => ({batchSize: 1000, concurrentRequests: 50})
 
 // The `user` above, given {user, ownerAccess, isSaved}: the signed-in person,
-// what the API said about the project's owner (common/ownerAccess.js), or null
+// what the API said about the project's owner (common/capabilityNote.js), or null
 // when it said nothing, and whether the project is saved. Here, the owner's
 // capabilities and permissions as the API sent them.
 // eslint-disable-next-line no-unused-vars

@@ -21,7 +21,6 @@ import { SERVER_CONFIGS } from './serverConfigs';
 import { legacyHashRoute, isSameSitePath } from './history';
 import { resolveV3URL, resolveIntegratedV3URL } from './appUrls';
 import { getAIAssistantUsage, keepAIAssistantUsage, refreshAIAssistantUsage } from './aiAssistantUsage';
-import { getAvailableOwner } from '../components/common/ownerAccess';
 
 export const currentPath = () => window.location.pathname;
 
@@ -1207,7 +1206,7 @@ export const toCamelCase = str => {
 export const hasCapability = (user, capability) => Boolean((user || getCurrentUser())?.permissions?.includes(capability))
 
 // `projectId`: the map project whose OCL AI Assistant report to include.
-// `user`: the signed-in person as they are on a map project (ownerAccess.js),
+// `user`: the signed-in person as they are on a map project (capabilityNote.js),
 // else on their own.
 export const getMapperPreview = ({projectId, user = getCurrentUser()} = {}) => {
   const capabilities = user?.capabilities || []
@@ -1239,8 +1238,13 @@ export const getMapperPreview = ({projectId, user = getCurrentUser()} = {}) => {
   }
 }
 
+// The first of `projectOwners` (components/common/capabilityNote.js) that can
+// own a new project, else null.
+export const getAvailableOwner = owners =>
+  Object.keys(owners || {}).find(url => owners[url].available) || null
+
 // `projectOwners`: which organizations can own a new project of theirs, when
-// the API says (ownerAccess.js). Their own projects don't matter for those.
+// the API says (capabilityNote.js). Their own projects don't matter for those.
 export const getNewProjectBlockReason = (preview = getMapperPreview(), projectOwners = null) => {
   if(isAdminUser())
     return null

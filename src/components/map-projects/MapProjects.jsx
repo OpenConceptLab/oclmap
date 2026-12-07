@@ -33,7 +33,7 @@ import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 import APIService from '../../services/APIService'
 import { getCurrentUser, getMapperPreview, getNewProjectBlockReason, refreshCurrentUserCapabilitiesCache, refreshCapabilitiesAndAIAssistantUsage } from '../../common/utils'
 
-import { useProjectOwners } from '../common/useOwnerAccess'
+import { useProjectOwners } from '../common/useCapabilityNote'
 import OwnerIcon from '../common/OwnerIcon'
 import NoResults from '../search/NoResults';
 import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';

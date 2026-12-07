@@ -2,16 +2,18 @@
 // owner the form is for (OpenConceptLab/ocl_online#700). Open code shows only
 // the text it's sent: an API without the route sends nothing, and nothing shows.
 import React from 'react'
+import { text, toLink } from './limitNotice.js'
 
-export const getCapabilityNoteRequest = ({baseURL, token, capability, owner, lang}) => {
-  if(!baseURL || !token || !capability || !owner)
-    return null
-  return {
-    url: `${baseURL.replace(/\/+$/, '')}/capabilities/${capability}/note/`,
-    params: {owner, lang},
-    headers: {Authorization: `Token ${token}`},
-  }
-}
+// A request to one of the API's /capabilities/ routes, with the person's
+// token; none without both.
+const toCapabilitiesRequest = (baseURL, token, path, params) => baseURL && token ? {
+  url: `${baseURL.replace(/\/+$/, '')}/capabilities${path}`,
+  params,
+  headers: {Authorization: `Token ${token}`},
+} : null
+
+export const getCapabilityNoteRequest = ({baseURL, token, capability, owner, lang}) =>
+  capability && owner ? toCapabilitiesRequest(baseURL, token, `/${capability}/note/`, {owner, lang}) : null
 
 // Only a non-empty string becomes a line.
 export const toCapabilityNote = data =>
@@ -47,4 +49,51 @@ export const useKeptCapabilityNote = key => {
   }, [key])
   const keep = React.useCallback((replyKey, note) => dispatch({type: 'reply', key: replyKey, note}), [])
   return [state.asked === key ? state.note : null, keep]
+}
+
+// What the API may say about who owns a map project (OpenConceptLab/ocl_online#654,
+// #716): what the signed-in person can use on an organization's content, and
+// which of their organizations can own a new map project. Open code uses only
+// what it's sent. An API without these routes sends nothing, and the person's
+// own capabilities and permissions then apply everywhere.
+const ORG_URL = /^\/orgs\/[^/]+\/$/
+
+// A person's own content goes by their own user detail, so only an
+// organization's is asked about.
+export const isAskedAbout = owner => ORG_URL.test(owner || '')
+
+export const getOwnerAccessRequest = ({baseURL, token, owner}) =>
+  isAskedAbout(owner) ? toCapabilitiesRequest(baseURL, token, owner) : null
+
+// `capabilities` and `permissions` as the user detail gives a person's own.
+// Only a whole answer counts.
+export const toOwnerAccess = data =>
+  Array.isArray(data?.capabilities) && Array.isArray(data?.permissions) ? data : null
+
+export const getProjectOwnersRequest = ({baseURL, token, lang}) =>
+  toCapabilitiesRequest(baseURL, token, '/mapper.projects/owners/', {lang})
+
+// {organization url: {available, reason, link}}. `reason` and `link` say why one
+// that isn't available can't be chosen, and where to read more.
+export const toProjectOwners = data => {
+  const owners = data?.owners
+  if(!owners || typeof owners !== 'object' || Array.isArray(owners))
+    return null
+  return Object.fromEntries(Object.entries(owners).filter(([url]) => isAskedAbout(url)).map(([url, owner]) => {
+    const available = owner?.available === true
+    return [url, {available, reason: available ? null : text(owner?.reason), link: available ? null : toLink(owner?.link)}]
+  }))
+}
+
+// The signed-in person's organizations, as they were when they signed in, and
+// any the answer has that they joined since.
+export const withProjectOwners = (orgs, owners) => {
+  const known = new Set(orgs.map(({ url }) => url))
+  return [
+    ...orgs,
+    ...Object.keys(owners || {}).filter(url => !known.has(url)).map(url => {
+      const id = url.split('/')[2]
+      return {url, id, name: id, type: 'Organization'}
+    })
+  ]
 }
