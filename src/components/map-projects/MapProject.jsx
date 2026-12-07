@@ -6528,6 +6528,9 @@ const MapProject = () => {
     return [70, 30]
   }
 
+  // only creating one needs the permission
+  const canUseOrgProjects = Boolean(project?.id) || (projectOwners?.[owner]?.available ?? (isOwnerPending || mapperPreview.hasOrgProjects))
+
   const getConfigurationForm = () => (
     <ConfigurationForm
       project={project}
@@ -6575,8 +6578,7 @@ const MapProject = () => {
       canSetAIOutputLocale={canSetAIOutputLocale}
       canScispacy={canScispacy}
       projectOwners={projectOwners}
-      // only creating one needs the permission
-      canUseOrgProjects={Boolean(project?.id) || (projectOwners?.[owner]?.available ?? (isOwnerPending || mapperPreview.hasOrgProjects))}
+      canUseOrgProjects={canUseOrgProjects}
       isOwnerPending={isOwnerPending}
       canUseCustomAlgorithms={mapperPreview.hasCustomAlgorithms}
       scispacyEnabled={scispacyEnabled}
