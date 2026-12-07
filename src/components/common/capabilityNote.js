@@ -13,7 +13,9 @@ const toCapabilitiesRequest = (baseURL, token, path, params) => baseURL && token
 } : null
 
 export const getCapabilityNoteRequest = ({baseURL, token, capability, owner, lang}) =>
-  capability && owner ? toCapabilitiesRequest(baseURL, token, `/${capability}/note/`, {owner, lang}) : null
+  baseURL && token && capability && owner ?
+    toCapabilitiesRequest(baseURL, token, `/${capability}/note/`, {owner, lang}) :
+    null
 
 // Only a non-empty string becomes a line.
 export const toCapabilityNote = data =>
