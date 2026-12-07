@@ -39,7 +39,7 @@ import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import PreviewLimitDialog from './PreviewLimitDialog'
 import LimitNotice from '../common/LimitNotice.jsx'
 import QuotaDialog from '../common/QuotaDialog'
-import { fetchNewProjectNotice } from './newProjectNotice'
+import { fetchNewProjectNotice } from '../common/useCapabilityNote'
 
 const NEW_PROJECT_BLOCK_ERROR_CODES = {access: 'mapper_access_denied', projects_not_entitled: 'mapper_projects_not_entitled'}
 
