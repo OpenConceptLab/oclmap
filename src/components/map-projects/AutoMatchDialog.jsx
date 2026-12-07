@@ -146,7 +146,7 @@ const AutoMatchDialog = ({
 
   // Selected algorithms that need their API token entered before this run.
   const apiTokenNeededAlgos = getAPITokenNeededAlgos(runnableAlgos, retrieveCandidates)
-  const apiTokenNeededIds = new Set(apiTokenNeededAlgos.map(algo => algo.id))
+  const apiTokenNeededIds = apiTokenNeededAlgos.map(algo => algo.id)
 
   const blocker = getAutoMatchBlocker({
     rowsInScope: rowsToMatchCount,
@@ -162,7 +162,7 @@ const AutoMatchDialog = ({
     no_algorithms: t(inAIAssistantGroup ? 'map_project.auto_match_blocked_no_algorithms_ai_v2' : 'map_project.auto_match_blocked_no_algorithms'),
     no_step: t(inAIAssistantGroup ? 'map_project.auto_match_blocked_no_step_ai_v2' : 'map_project.auto_match_blocked_no_step'),
     no_ai_rows: t('map_project.auto_match_blocked_no_ai_rows'),
-    api_token_needed: t('map_project.auto_match_blocked_api_token_needed', {count: apiTokenNeededAlgos.length, names: [...apiTokenNeededIds]}),
+    api_token_needed: t('map_project.auto_match_blocked_api_token_needed', {count: apiTokenNeededAlgos.length, names: apiTokenNeededIds}),
     lookup_token_needed: t('map_project.auto_match_blocked_lookup_token_needed'),
   }
   // Every token the run is missing is said at once, so one visit to the
@@ -308,7 +308,7 @@ const AutoMatchDialog = ({
                 <Box sx={{display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '4px 0 0 32px'}}>
                   {
                     runnableAlgos.map(algo => (
-                      apiTokenNeededIds.has(algo.id) ?
+                      apiTokenNeededIds.includes(algo.id) ?
                         // Focusable, so the tooltip opens from the keyboard too.
                         <Tooltip key={algo.id} title={t('map_project.auto_match_api_token_needed_tooltip')} describeChild>
                           <Chip variant='outlined' size='small' color='warning' icon={<KeyIcon />} label={algo.id} tabIndex={0} />

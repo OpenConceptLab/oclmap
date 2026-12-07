@@ -23,18 +23,13 @@ const EXPECTED_STARTS = {
   zh: ['alpha 在本次会话中需要 API 令牌', 'alpha和beta 在本次会话中需要 API 令牌', 'alpha、beta和gamma 在本次会话中需要 API 令牌'],
 }
 
-for (const lng of LOCALES) {
-  test(`the API token notice lists one, two and three algorithms in ${lng}`, async () => {
+for (const lng of LOCALES)
+  test(`the API token notice lists one, two and three algorithms in ${lng}, and the lookup token notice is there`, async () => {
     const i18n = await load(lng)
     const notice = names => i18n.t('map_project.auto_match_blocked_api_token_needed', {count: names.length, names})
     const [one, two, three] = EXPECTED_STARTS[lng]
     assert.ok(notice(['alpha']).startsWith(one), notice(['alpha']))
     assert.ok(notice(['alpha', 'beta']).startsWith(two), notice(['alpha', 'beta']))
     assert.ok(notice(['alpha', 'beta', 'gamma']).startsWith(three), notice(['alpha', 'beta', 'gamma']))
-  })
-
-  test(`the lookup token notice is in ${lng}`, async () => {
-    const i18n = await load(lng)
     assert.ok(i18n.exists('map_project.auto_match_blocked_lookup_token_needed'))
   })
-}

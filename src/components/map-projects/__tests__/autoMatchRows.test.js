@@ -384,10 +384,6 @@ test('getAutoMatchBlocker: a run that retrieves candidates waits for the API tok
   assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, apiTokensNeeded: 0 }), null)
 })
 
-test('getAutoMatchBlocker: no rows is said first, before a missing API token', () => {
-  assert.equal(getAutoMatchBlocker({ rowsInScope: 0, hasAlgorithms: true, retrieveCandidates: true, apiTokensNeeded: 1 }), 'no_rows')
-})
-
 test('getAutoMatchBlocker: any run waits for the lookup token, an AI-only run too', () => {
   assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, lookupTokenNeeded: true }), 'lookup_token_needed')
   assert.equal(getAutoMatchBlocker({ rowsInScope: 3, runAI: true, aiRowsToAnalyse: 2, lookupTokenNeeded: true }), 'lookup_token_needed')
@@ -396,7 +392,7 @@ test('getAutoMatchBlocker: any run waits for the lookup token, an AI-only run to
 
 test('getAutoMatchBlocker: a missing API token is said before the lookup token; a run that does nothing before either', () => {
   assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, apiTokensNeeded: 1, lookupTokenNeeded: true }), 'api_token_needed')
-  assert.equal(getAutoMatchBlocker({ rowsInScope: 0, hasAlgorithms: true, retrieveCandidates: true, lookupTokenNeeded: true }), 'no_rows')
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 0, hasAlgorithms: true, retrieveCandidates: true, apiTokensNeeded: 1, lookupTokenNeeded: true }), 'no_rows')
   assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, lookupTokenNeeded: true }), 'no_step')
 })
 
