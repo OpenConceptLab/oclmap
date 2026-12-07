@@ -350,6 +350,12 @@ const MapProject = () => {
   const [scoreBucketSortBy, setScoreBucketSortBy] = React.useState('desc')
 
   const [matchDialog, setMatchDialog] = React.useState(false)
+  // An organization's counts are shared with its members, so they're asked for
+  // again each time the AutoMatch dialog opens on its project.
+  React.useEffect(() => {
+    if(matchDialog && ownerAccess)
+      refreshMapperQuotaCache({usage: false})
+  }, [matchDialog])
   const [autoRetrieveCandidates, setAutoRetrieveCandidates] = React.useState(true)
   const [showItem, setShowItem] = React.useState(false)
   const [autoMatchScope, setAutoMatchScope] = React.useState('unmapped')
