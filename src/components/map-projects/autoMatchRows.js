@@ -97,6 +97,7 @@ export const getAutoMatchBlocker = ({
   runAI = false,
   aiRowsToAnalyse = 0,
   apiTokensNeeded = 0,
+  lookupTokenNeeded = false,
 } = {}) => {
   if(!rowsInScope)
     return 'no_rows'
@@ -106,6 +107,9 @@ export const getAutoMatchBlocker = ({
     return 'no_ai_rows'
   if(retrieveCandidates && apiTokensNeeded > 0)
     return 'api_token_needed'
+  // Every run looks concepts up, an AI-only one too.
+  if(lookupTokenNeeded)
+    return 'lookup_token_needed'
   return null
 }
 

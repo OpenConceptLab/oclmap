@@ -401,6 +401,7 @@
     "auto_match_blocked_no_ai_rows": "此范围内没有可供 OCL AI 助手分析的行。",
     "auto_match_blocked_api_token_needed_other": "{{names, list}} 在本次会话中需要 API 令牌。请在项目配置中输入，或移除该算法。",
     "auto_match_api_token_needed_tooltip": "本次会话需要其 API 令牌。请在项目配置中重新输入。",
+    "auto_match_blocked_lookup_token_needed": "本次会话需要重新输入查找令牌。请在项目配置的“查找配置”中输入，或在那里移除已保存的令牌。",
     "auto_match_nothing_to_run": "AutoMatch 没有可运行的内容：未选择任何匹配算法，且 OCL AI 助手没有可分析的行。",
     "auto_match_target_repository": "目标存储库：",
     "auto_match_target_repository_loading": "正在加载目标存储库...",

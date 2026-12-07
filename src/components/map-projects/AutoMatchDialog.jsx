@@ -70,6 +70,7 @@ const AutoMatchDialog = ({
   eligibleRowIndexes,
   matchAlgorithmIds,
   aiOnlyRowCounts,
+  lookupTokenNeeded,
   onConfigure
 }) => {
   const { t } = useTranslation()
@@ -153,7 +154,8 @@ const AutoMatchDialog = ({
     retrieveCandidates,
     runAI,
     aiRowsToAnalyse,
-    apiTokensNeeded: apiTokenNeededAlgos.length
+    apiTokensNeeded: apiTokenNeededAlgos.length,
+    lookupTokenNeeded
   })
   const blockerMessages = {
     no_rows: t('map_project.auto_match_blocked_no_rows'),
@@ -161,22 +163,26 @@ const AutoMatchDialog = ({
     no_step: t(inAIAssistantGroup ? 'map_project.auto_match_blocked_no_step_ai_v2' : 'map_project.auto_match_blocked_no_step'),
     no_ai_rows: t('map_project.auto_match_blocked_no_ai_rows'),
     api_token_needed: t('map_project.auto_match_blocked_api_token_needed', {count: apiTokenNeededAlgos.length, names: [...apiTokenNeededIds]}),
+    lookup_token_needed: t('map_project.auto_match_blocked_lookup_token_needed'),
   }
+  // Every token the run is missing is said at once, so one visit to the
+  // configuration is enough.
+  const blockers = blocker === 'api_token_needed' && lookupTokenNeeded ? [blocker, 'lookup_token_needed'] : (blocker ? [blocker] : [])
+  const isTokenBlocker = key => ['api_token_needed', 'lookup_token_needed'].includes(key)
 
   // What the selection will do, shown by Submit rather than next to each option.
   const notices = []
-  if(blocker)
-    notices.push({
-      key: 'blocker',
-      severity: 'warning',
-      text: blockerMessages[blocker],
-      // API tokens are entered in the project configuration.
-      action: blocker === 'api_token_needed' && onConfigure ?
-        <Button color='inherit' size='small' sx={{textTransform: 'none', whiteSpace: 'nowrap'}} onClick={onConfigure}>
-          {t('map_project.auto_match_configure_algorithms')}
-        </Button> :
-        undefined
-    })
+  blockers.forEach((key, index) => notices.push({
+    key,
+    severity: 'warning',
+    text: blockerMessages[key],
+    // Tokens are entered in the project configuration: one way there, after the last notice.
+    action: isTokenBlocker(key) && index === blockers.length - 1 && onConfigure ?
+      <Button color='inherit' size='small' sx={{textTransform: 'none', whiteSpace: 'nowrap'}} onClick={onConfigure}>
+        {t('map_project.auto_match_configure_algorithms')}
+      </Button> :
+      undefined
+  }))
   if(autoMatchScope === 'all' && readyForReviewRowsCount > 0)
     notices.push({key: 'replaces_proposed', severity: 'info', text: t('map_project.auto_match_notice_replaces_proposed', {count: readyForReviewRowsCount})})
   if(isAllIncludingApproved)
