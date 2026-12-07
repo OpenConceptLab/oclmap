@@ -270,6 +270,8 @@
     "field_configuration": "字段配置",
     "field_configuration_description": "将输入数据中的字段与匹配算法能够理解的字段关联。将包含概念代码或映射的输入字段分配给特定存储库。<0>了解更多</0>",
     "column_suggested": "根据列名建议。如有误请更改。",
+    "missing_required_field_other": "缺少必填字段：{{names}}。",
+    "missing_required_column_mapping": "缺少必需的列映射：{{names}}。",
     "input_column": "输入列",
     "mapped_field": "映射字段",
     "field": "字段",
