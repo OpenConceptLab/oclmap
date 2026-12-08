@@ -636,9 +636,10 @@ const trimDescription = (d) => {
 }
 
 /**
- * The most names one candidate sends to the AI Assistant, counted after
- * duplicates are dropped: a backstop for runaway lists, set above what nearly
- * every concept in LOINC, CIEL and ICD-11 carries (OpenConceptLab/ocl_issues#3088).
+ * The most names one candidate sends to the AI Assistant or the reranker,
+ * counted after duplicates are dropped: a backstop for runaway lists, set
+ * above what nearly every concept in LOINC, CIEL and ICD-11 carries
+ * (OpenConceptLab/ocl_issues#3088, OpenConceptLab/ocl_issues#3106).
  */
 export const MAX_NAMES_PER_CANDIDATE = 50
 
@@ -771,6 +772,29 @@ export const buildRecommendableConceptEntry = ({
   if (def.retired === true) entry.retired = true
   return entry
 }
+
+/**
+ * Build one row of a `$rerank` request from a ConceptDefinition. `concept_key`
+ * is the passthrough the response is matched back by.
+ *
+ * Names go through `filterAndTrimNames` with no locale filter, so they're
+ * deduped and capped as in the AI Assistant payload, and a list within the cap
+ * keeps all its names, in order (OpenConceptLab/ocl_issues#3106). Retired
+ * names are left out first: the reranker skips them, and the trim drops the
+ * flag it reads.
+ *
+ * Pure.
+ */
+export const buildRerankRow = (def, key) => ({
+  concept_key: key,
+  id: def.id || def.reference?.code,
+  url: def.ocl_url,
+  display_name: def.display_name,
+  names: Array.isArray(def.names) ? filterAndTrimNames(def.names.filter(n => !n?.retired), []) : def.names,
+  descriptions: def.descriptions,
+  source: def.source,
+  owner: def.owner
+})
 
 /**
  * Apply L-3 (drop constant `concept_class` / `datatype`) across a built

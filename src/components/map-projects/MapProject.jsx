@@ -125,7 +125,7 @@ import { fetchNewProjectNotice } from '../common/useCapabilityNote'
 import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
 import { getAIAssistantChoices, getModelUsed, getPromptTemplateKey, createLatestRequestGate } from './aiVisibility'
 import { DEFAULT_ENCODER_MODEL } from './rerankerModels'
-import { normalizeAlgorithmInvocation, hasSuccessfulAlgorithmResponse, getAlgorithmStagesFromResponses, lookupStatusRank, buildRecommendableConceptEntry, stripConstantClassAndDatatype, buildLookupConceptUrl, serializeCandidates, toStoredRowMatchState } from './normalizers'
+import { normalizeAlgorithmInvocation, hasSuccessfulAlgorithmResponse, getAlgorithmStagesFromResponses, lookupStatusRank, buildRecommendableConceptEntry, buildRerankRow, stripConstantClassAndDatatype, buildLookupConceptUrl, serializeCandidates, toStoredRowMatchState } from './normalizers'
 import { createLookupSession, LOOKUP_NOT_FOUND } from './lookupSession'
 import { parseConceptKey } from './conceptKey'
 import { normalizeLookupConfig } from './lookupConfigFields'
@@ -4866,16 +4866,7 @@ const MapProject = () => {
         || (Array.isArray(def.names) && def.names.some(n => n?.name))
       if(!hasName) return
       seen.add(key)
-      rows.push({
-        concept_key: key,
-        id: def.id || def.reference?.code,
-        url: def.ocl_url,
-        display_name: def.display_name,
-        names: def.names,
-        descriptions: def.descriptions,
-        source: def.source,
-        owner: def.owner
-      })
+      rows.push(buildRerankRow(def, key))
     })
     return rows
   }

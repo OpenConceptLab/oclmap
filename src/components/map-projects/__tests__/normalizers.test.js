@@ -25,6 +25,7 @@ import {
   normalizeAlgorithmInvocation,
   filterPropertyBySummary,
   buildRecommendableConceptEntry,
+  buildRerankRow,
   compactProperty,
   stripConstantClassAndDatatype,
   filterAndTrimNames,
@@ -1680,6 +1681,86 @@ test('buildRecommendableConceptEntry: an NE61-shaped candidate is sent with one 
   // The 814 names alone made the entry over 100 KB of JSON.
   assert.ok(JSON.stringify(ne61Names).length > 100000)
   assert.ok(JSON.stringify(entry).length < 1000)
+})
+
+// ============================================================================
+// buildRerankRow: each candidate's names, deduped and capped, on the $rerank
+// path too (OpenConceptLab/ocl_issues#3106).
+// ============================================================================
+
+// The texts oclapi2's reranker scores a row's names as: each name not
+// retired, trimmed, matched case-insensitively. Two lists with the same texts
+// get the same rerank score.
+const rerankedTexts = (names) => {
+  const out = new Set()
+  for (const n of names || []) {
+    if (n?.retired || typeof n?.name !== 'string' || !n.name.trim()) continue
+    out.add(n.name.trim().toLowerCase())
+  }
+  return [...out].sort()
+}
+
+test('buildRerankRow: an NE61-shaped candidate is sent with one name', () => {
+  const row = buildRerankRow({ reference: { code: 'NE61' }, display_name: NE61_NAME, names: ne61Names }, 'icd11|NE61')
+  assert.deepEqual(row.names, [{ name: NE61_NAME, locale: 'en', name_type: 'Fully Specified', locale_preferred: true }])
+  assert.deepEqual(rerankedTexts(row.names), rerankedTexts(ne61Names))
+  assert.ok(JSON.stringify(row).length < 1000)
+})
+
+test('buildRerankRow: a list within the cap keeps every name, in every locale, in its own order', () => {
+  const names = [
+    { name: 'Fever', locale: 'en', name_type: 'FULLY_SPECIFIED', locale_preferred: true, external_id: 'a', uuid: '1' },
+    { name: 'Fièvre', locale: 'fr', name_type: 'FULLY_SPECIFIED', locale_preferred: true, uuid: '2' },
+    { name: 'Pyrexia', locale: 'en', name_type: 'SYNONYM', locale_preferred: false, uuid: '3' },
+    { name: 'Febre', locale: 'pt-BR', uuid: '4' },
+    { name: 'Untagged', uuid: '5' }
+  ]
+  const row = buildRerankRow({ reference: { code: '140238' }, display_name: 'Fever', names }, 'ciel|140238')
+  assert.deepEqual(row.names.map(n => n.name), names.map(n => n.name))
+  assert.deepEqual(rerankedTexts(row.names), rerankedTexts(names))
+})
+
+test('buildRerankRow: duplicates and retired names leave the texts the reranker scores as they were', () => {
+  const names = [
+    { name: 'Old name', locale: 'en', retired: true },
+    { name: 'Malaria', locale: 'en', name_type: 'FULLY_SPECIFIED', retired: true },
+    { name: 'Malaria', locale: 'en', name_type: 'FULLY_SPECIFIED' },
+    { name: 'Malaria', locale: 'en', name_type: 'FULLY_SPECIFIED' },
+    { name: 'Paludisme', locale: 'fr', retired: false },
+    null
+  ]
+  const row = buildRerankRow({ reference: { code: '116128' }, names }, 'ciel|116128')
+  assert.deepEqual(row.names, [
+    { name: 'Malaria', locale: 'en', name_type: 'FULLY_SPECIFIED' },
+    { name: 'Paludisme', locale: 'fr' }
+  ])
+  assert.deepEqual(rerankedTexts(row.names), rerankedTexts(names))
+})
+
+test('buildRerankRow: past the cap, a candidate sends MAX_NAMES_PER_CANDIDATE names, its preferred and fully specified ones kept', () => {
+  const synonyms = Array.from({ length: MAX_NAMES_PER_CANDIDATE + 30 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' }))
+  const names = [...synonyms, ...synonyms, { name: 'Acetaminophen', locale: 'en', name_type: 'FULLY_SPECIFIED' }]
+  const row = buildRerankRow({ reference: { code: '70116' }, names }, 'ciel|70116')
+  assert.equal(row.names.length, MAX_NAMES_PER_CANDIDATE)
+  assert.equal(row.names.at(-1).name, 'Acetaminophen')
+})
+
+test('buildRerankRow: carries the concept_key passthrough and the fields $rerank reads; names that are not a list pass through', () => {
+  const def = {
+    reference: { code: 'NE61' }, ocl_url: '/orgs/WHO/sources/ICD-11/concepts/NE61/', display_name: 'Harmful effects',
+    descriptions: [{ description: 'Kept as is', locale: 'en', external_id: 'x' }], source: 'ICD-11', owner: 'WHO'
+  }
+  assert.deepEqual(buildRerankRow(def, 'icd11|NE61'), {
+    concept_key: 'icd11|NE61',
+    id: 'NE61',
+    url: '/orgs/WHO/sources/ICD-11/concepts/NE61/',
+    display_name: 'Harmful effects',
+    names: undefined,
+    descriptions: def.descriptions,
+    source: 'ICD-11',
+    owner: 'WHO'
+  })
+  assert.equal(buildRerankRow({ ...def, id: 'own-id' }, 'icd11|NE61').id, 'own-id')
 })
 
 // ============================================================================
