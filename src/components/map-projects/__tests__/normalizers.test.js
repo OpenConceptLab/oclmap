@@ -1799,10 +1799,30 @@ test('buildRerankRow: a name repeating the display name takes no slot, so 50 oth
   assert.equal(spaced.names.at(-1).name, 'Paracetamol')
 })
 
-test('buildRerankRow: a text repeated in another case or spacing is sent once, as first spelled and where it first appears', () => {
-  const names = ['fever ', { name: 'Pyrexia', locale: 'en' }, { name: 'FEVER', locale: 'en' }, ' Fever']
+test('buildRerankRow: within the cap, a spelling repeated with other spacing is sent once, where it first appears, and spellings differing in case are all sent', () => {
+  const names = ['fever ', { name: 'Pyrexia', locale: 'en' }, { name: 'FEVER', locale: 'en' }, ' Fever', 'fever']
   const row = buildRerankRow({ reference: { code: '140238' }, display_name: 'Raised temperature', names }, 'ciel|140238')
-  assert.deepEqual(sent(row.names), [{ name: 'fever ' }, { name: 'Pyrexia', locale: 'en' }])
+  assert.deepEqual(sent(row.names), [{ name: 'fever ' }, { name: 'Pyrexia', locale: 'en' }, { name: 'FEVER', locale: 'en' }, { name: ' Fever' }])
+})
+
+test('buildRerankRow: within the cap, a name differing from the display name in case alone is sent', () => {
+  // Unicode 16 lowercases U+A7CB to U+0264; the server's Python 3.12 (Unicode 15) doesn't, so it scores both.
+  const row = buildRerankRow({ reference: { code: 'X' }, display_name: '\uA7CB syndrome', names: ['\u0264 syndrome'] }, 'k')
+  assert.deepEqual(sent(row.names), [{ name: '\u0264 syndrome' }])
+  assert.deepEqual(sent(buildRerankRow({ reference: { code: 'X' }, display_name: 'Fever', names: ['FEVER'] }, 'k').names), [{ name: 'FEVER' }])
+})
+
+test('buildRerankRow: past the cap, spellings differing in case alone count once, so 50 distinct texts are all sent', () => {
+  const names = [
+    { name: 'Fever', locale: 'en' },
+    { name: 'FEVER', locale: 'fr' },
+    ...Array.from({ length: MAX_NAMES_PER_CANDIDATE - 2 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' })),
+    { name: 'Paracetamol', locale: 'en' }
+  ]
+  const def = { reference: { code: '70116' }, display_name: 'Acetaminophen', names }
+  const row = buildRerankRow(def, 'ciel|70116')
+  assert.deepEqual(row.names.map(n => n.name), names.filter(n => n.name !== 'FEVER').map(n => n.name))
+  assert.deepEqual(rerankedTexts(row), rerankedTexts(def))
 })
 
 test('buildRerankRow: past the cap, a text whose later copy is preferred is kept, as first spelled', () => {
@@ -1821,7 +1841,7 @@ test('buildRerankRow: names are trimmed as the server trims them, by Python\'s w
   const variants = ['Paracetamol1', 'Paracetamol2', 'Paracetamol3', 'Paracetamol4', 'Paracetamol5', '\uFEFFParacetamol', 'Paracetamol']
   assert.deepEqual(sent(buildRerankRow({ reference: { code: '70116' }, names: variants }, 'k').names).map(n => n.name), variants)
   // U+001C-U+001F and U+0085 are whitespace to Python, not to JavaScript's trim().
-  const names = ['\u001c\u0085', { name: '\u001f' }, 'Fever', '\u0085FEVER\u001c']
+  const names = ['\u001c\u0085', { name: '\u001f' }, 'Fever', '\u0085Fever\u001c']
   assert.deepEqual(sent(buildRerankRow({ reference: { code: '140238' }, names }, 'k').names), [{ name: 'Fever' }])
 })
 
