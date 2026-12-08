@@ -804,19 +804,22 @@ export const conceptDefHasUsableName = (def) => Boolean(
 /**
  * The names oclapi2's reranker scores, in their order: a name may be a plain
  * string, retired and blank names are skipped, and a text counts once, trimmed
- * and case-insensitive. Strings become `{ name }`. Retired names are left out
- * here because the trim drops the flag the reranker skips them by. A text keeps
- * its first copy's place and spelling, and takes a later copy's tags when that
- * copy is preferred or fully specified, so the cap still keeps it first. Pure.
+ * and case-insensitive, the display name's text included, since the reranker
+ * scores the display name on its own. Strings become `{ name }`. Retired names
+ * are left out here because the trim drops the flag the reranker skips them by.
+ * A text keeps its first copy's place and spelling, and takes a later copy's
+ * tags when that copy is preferred or fully specified, so the cap still keeps
+ * it first. Pure.
  */
-const rerankableNames = (names) => {
+const rerankableNames = (names, displayName) => {
+  const displayText = typeof displayName === 'string' ? rerankText(displayName) : ''
   const out = []
   const at = new Map()
   for (const n of names) {
     const entry = typeof n === 'string' ? { name: n } : n
     if (typeof entry?.name !== 'string' || entry.retired) continue
     const text = rerankText(entry.name)
-    if (!text) continue
+    if (!text || text === displayText) continue
     const i = at.get(text)
     if (i === undefined) {
       at.set(text, out.length)
@@ -839,7 +842,7 @@ export const buildRerankRow = (def, key) => ({
   id: def.id || def.reference?.code,
   url: def.ocl_url,
   display_name: def.display_name,
-  names: Array.isArray(def.names) ? filterAndTrimNames(rerankableNames(def.names), []) : def.names,
+  names: Array.isArray(def.names) ? filterAndTrimNames(rerankableNames(def.names, def.display_name), []) : def.names,
   descriptions: def.descriptions,
   source: def.source,
   owner: def.owner
