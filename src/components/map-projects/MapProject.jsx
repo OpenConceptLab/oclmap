@@ -89,7 +89,7 @@ import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
 import DataGridControls from './DataGridControls'
-import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, spendsMatchQuota, shouldStopAIStep, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
+import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, getBridgeToLoad, spendsMatchQuota, shouldStopAIStep, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
 import { aiOnByDefault, getMaxRunRows, getMapperSettings } from '@openconceptlab/oclmap-extensions'
 import { createAutosaveScheduler, createLatestSender, hasSaveInFlight, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
 import { blockLeaving, continueLeaving, createEditTracker, createRunClosers, getRunLeaveMessageKey, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
@@ -195,6 +195,18 @@ const MapProject = () => {
   }, [location.search])
 
   const bridgeRef = React.useRef()
+  // In state, so that the page shows BridgeMatch's answer, which comes only once it has loaded.
+  // It sets its ref on every render, so null alone doesn't mean that it's gone.
+  const [canBridge, setCanBridge] = React.useState(false)
+  const setBridgeMatch = React.useCallback(bridgeMatch => {
+    bridgeRef.current = bridgeMatch
+    if(bridgeMatch)
+      setCanBridge(Boolean(bridgeMatch.canBridge()))
+  }, [])
+  React.useEffect(() => {
+    if(!bridgeRef.current)
+      setCanBridge(false)
+  })
   // Column mapping of the project being copied, applied to the next upload.
   const templateColumnsRef = React.useRef([])
   const facetsRequestsRef = React.useRef({})
@@ -801,7 +813,6 @@ const MapProject = () => {
   // gets the project's template and its default model.
   const { canSelectAIModel, canSetAIOutputLocale } = getAIAssistantChoices(user)
   const CANDIDATES_LIMIT = 15
-  const canBridge = bridgeRef?.current?.canBridge()
   const canScispacy = Boolean(
     hasCapability(user, 'users.mapper_scispacy') && canBridge && SCISPACY_API_URL && toggles.SCISPACY_LOINC_TOGGLE === true
   )
@@ -853,7 +864,7 @@ const MapProject = () => {
   // canBridge comes from the BridgeMatch component, which only mounts once it has a
   // bridge repo. Before any bridge algo is selected (new project) fall back to the
   // one the API offers, otherwise the option can never be enabled to select it.
-  const bridgeProbeAlgo = bridgeAlgo || find(apiAlgos, a => ['ocl-bridge', 'ocl-ciel-bridge'].includes(a.type))
+  const bridgeProbeAlgo = getBridgeToLoad(bridgeAlgo, apiAlgos)
   React.useEffect(() => {
     if (!OCL_ONLINE_API_URL) return;
 
@@ -6673,7 +6684,7 @@ const MapProject = () => {
               bridgeRepoVersion={bridgeProbeAlgo?.target_repo_version}
               limit={CANDIDATES_LIMIT}
               user={user}
-              ref={bridgeRef}
+              ref={setBridgeMatch}
               mappedRepoURLs={mappedSrcs.map(source => source.url)}
             />
         })()
