@@ -98,7 +98,10 @@
     "sign_in_success": "Successfully signed in.",
     "sign_in_error": "Unable to signin at the time.",
     "email_verified_sign_in": "Your email is verified. Sign in to continue.",
-    "sign_in_to_continue": "Sign in to continue."
+    "sign_in_to_continue": "Sign in to continue.",
+    "sign_in_again_title": "Sign in again to continue",
+    "sign_in_again_body": "You've been signed out. Keep this tab open: your work is waiting here.",
+    "sign_in_again_other_person": "This browser is signed in as {{otherPerson}}. Sign in as {{person}} to continue."
   },
   "custom_attributes": {
     "label": "Custom attributes",
