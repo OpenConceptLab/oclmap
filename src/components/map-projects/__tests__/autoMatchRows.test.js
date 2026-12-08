@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  getPreviewEligibleRowIndexes, getRowsToProcess, spendsMatchQuota, takeRunRows, clearRunRowStatuses, shouldStopAIStep, createAILimit,
+  getPreviewEligibleRowIndexes, getRowsToProcess, spendsMatchQuota, takeRunRows, clearRunRowStatuses, shouldStopAIStep, createAILimit, getCancelledAIStage,
   getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, RERANK_LOOKUP_WAIT_MS, AI_LOOKUP_WAIT_MS, isScispacyWarmingUp, RERANK_MAX_IN_FLIGHT,
   countAIOnlyRows, getAutoMatchBlocker, getAutoMatchAIDefault, getAutoMatchAIOnOpen, canRunAlgorithm, getBridgeToLoad
 } from '../autoMatchRows.js'
@@ -556,4 +556,22 @@ test('createAILimit: when the row asked for again goes through, and no other was
   limit.answer(1)
   assert.equal(limit.getCount(), 0)
   assert.equal(limit.getRefusal(), null)
+})
+
+test('createAILimit: a row stays skipped until it goes through', () => {
+  const limit = createAILimit()
+  limit.refuse(refusal('request', 10), 4)
+  limit.skip(5)
+  assert.equal(limit.isSkipped(4), true)
+  assert.equal(limit.isSkipped(5), true)
+  assert.equal(limit.isSkipped(6), false)
+  limit.answer(4)
+  assert.equal(limit.isSkipped(4), false)
+})
+
+test('getCancelledAIStage: a cancelled request leaves a skipped row skipped, else as it was', () => {
+  assert.equal(getCancelledAIStage({ skipped: true, analysed: true }), -5)
+  assert.equal(getCancelledAIStage({ skipped: true }), -5)
+  assert.equal(getCancelledAIStage({ analysed: true }), 1)
+  assert.equal(getCancelledAIStage(), -1)
 })
