@@ -804,6 +804,12 @@ const MapProject = () => {
   const SCISPACY_API_URL = window.SCISPACY_LOINC_API_URL || process.env.SCISPACY_LOINC_API_URL
   const OCL_ONLINE_API_URL = window.OCL_ONLINE_API_URL || process.env.OCL_ONLINE_API_URL
   const inAIAssistantGroup = Boolean(hasCapability(user, 'users.mapper_ai_assistant') && AI_ASSISTANT_API_URL)
+  // What the checkpoints in autoMatchCheck.js get about the OCL AI Assistant
+  const aiAssistant = {
+    usage: getMapperPreview({projectId: params.projectId}).aiAssistantUsage,
+    projectId: params.projectId,
+    apiURL: getAPIURL(),
+  }
   const isCoreUser = hasAuthGroup(user, 'core_user')
   // Batch size and concurrent requests per algorithm the user can set
   // (ocl_online#274, ocl_issues#2849, ocl_online#517)
@@ -2599,7 +2605,7 @@ const MapProject = () => {
   }
 
 
-  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows }) => {
+  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows, aiTurnedOff }) => {
     abortRef.current = false;
     matchQuotaStopRef.current = null;
     rerankQuotaStopRef.current = null;
@@ -2814,6 +2820,7 @@ const MapProject = () => {
       action: 'auto_match_started',
       extras: {
         sub_actions: subActions,
+        ...(aiTurnedOff ? {ai_unavailable: true} : {}),
         ...selectedRowsLogExtras,
         ...(inAIAssistantGroup && autoRunAIAnalysis ? {
           ai_assistant: {
@@ -3429,7 +3436,8 @@ const MapProject = () => {
     }
   }
 
-  const onGetCandidatesSubmit = (event, selectedAlgos) => {
+  // aiTurnedOff: the dialog turned the OCL AI Assistant off, not the user
+  const onGetCandidatesSubmit = (event, selectedAlgos, {aiTurnedOff = false} = {}) => {
     event.stopPropagation()
     event.preventDefault()
     // Not on a read-only project, from a dialog opened before it turned
@@ -3456,7 +3464,7 @@ const MapProject = () => {
       setScispacyCandidatesStartedAt(null)
       setScispacyCandidatesEndedAt(null)
       setLoadingMatches(true)
-      getRowsResults(data, selectedAlgos, run)
+      getRowsResults(data, selectedAlgos, {...run, aiTurnedOff})
     } else {
       setAlert({message: t('map_project.no_valid_columns_for_matching')})
       setTimeout(() => setAlert(false), 10000)
@@ -7098,6 +7106,7 @@ const MapProject = () => {
               onRetryTargetReads: retryTargetReads,
               retryTargetReadsWaiting: targetReadsRetryAt > 0,
               inAIAssistantGroup,
+              aiAssistant,
               algosSelected,
               runnableAlgos,
               retrieveCandidates: autoRetrieveCandidates,
