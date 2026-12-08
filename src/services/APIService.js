@@ -1,9 +1,9 @@
 /*eslint no-process-env: 0*/
 import axios from 'axios';
 import {get, omit, isPlainObject, isString, defaults } from 'lodash';
-import { currentUserToken, getAPIURL, renewOrSignOut } from '../common/utils';
+import { currentUserToken, getAPIURL, renewOrSignOut, signInWait } from '../common/utils';
 import { OCL_CLIENT } from '../common/constants';
-import { joinAPIPath } from './tokenScope.js';
+import { joinAPIPath, sessionTokenFor } from './tokenScope.js';
 
 
 const APIServiceProvider = {};
@@ -63,8 +63,11 @@ const notifyThrottlingListeners = response => {
 
 const createPendingRequest = () => new Promise(() => {})
 
+const send = (request, token, isCancelled) => signInWait.send(axios, request, sessionTokenFor(request.url, token, getAPIURL()), isCancelled)
+
 const handleAPIError = (error, raw=false) => {
-  if(error?.response?.status === 401 && error?.response?.config?.url?.startsWith(getAPIURL())) {
+  // A page with work to lose stays: signInWait has waited for the sign-in already.
+  if(error?.response?.status === 401 && error?.response?.config?.url?.startsWith(getAPIURL()) && !signInWait.keepsPage()) {
     renewOrSignOut()
     return { handled: true, result: undefined };
   }
@@ -132,7 +135,7 @@ class APIService {
 
   sendRequest(method, data, token, headers, query, raw=false) {
     const request = this.getRequest(method, data, token, headers, query);
-    return axios(request)
+    return send(request, headers === false ? false : token)
       .then(response => response || null)
       .catch(error => {
         const { handled, result } = handleAPIError(error, raw);
@@ -160,6 +163,8 @@ class APIService {
   // config.handlesThrottle: the caller waits out a 429 itself
   // (services/capacity.js), so the full-screen "Too many requests" countdown,
   // which would also cover the Stop button, stays closed (ocl_issues#2849).
+  // config.isCancelled: a run's row, not sent after a wait for the sign-in once
+  // the run was stopped (ocl_issues#3086).
   request(method, data, token, config) {
     let headers = {};
     let query = {};
@@ -168,8 +173,8 @@ class APIService {
       query = get(config, 'query', {});
     }
     let request = this.getRequest(method, data, token, headers, query);
-    request = {...request, ...omit(config, ['headers', 'query', 'handlesThrottle'])};
-    return axios(request).catch(error => {
+    request = {...request, ...omit(config, ['headers', 'query', 'handlesThrottle', 'isCancelled'])};
+    return send(request, token, config?.isCancelled).catch(error => {
       if(!(config?.handlesThrottle && error?.response?.status === 429))
         handleAPIError(error);
       return Promise.reject(error);
