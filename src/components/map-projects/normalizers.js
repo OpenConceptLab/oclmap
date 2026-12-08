@@ -776,6 +776,25 @@ export const buildRecommendableConceptEntry = ({
   return entry
 }
 
+// The whitespace Python's str.strip() removes, which oclapi2's reranker trims
+// names by. JavaScript's trim() differs: it also strips U+FEFF, and keeps
+// U+001C-U+001F and U+0085.
+const PY_SPACE = '[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
+const PY_STRIP = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, 'g')
+
+// A name's text as the reranker compares it: stripped as Python strips it,
+// lower-cased. Blank names give ''.
+const rerankText = (name) => name.replace(PY_STRIP, '').toLowerCase()
+
+/**
+ * Whether a ConceptDefinition can be sent to the reranker: it has a display
+ * name, or a name, given as an object or as a non-blank plain string. Pure.
+ */
+export const conceptDefHasUsableName = (def) => Boolean(
+  (typeof def?.display_name === 'string' && def.display_name.trim().length > 0)
+  || (Array.isArray(def?.names) && def.names.some(n => (typeof n === 'string' ? rerankText(n) : n?.name)))
+)
+
 /**
  * The names oclapi2's reranker scores, in their order: a name may be a plain
  * string, retired and blank names are skipped, and a text counts once, trimmed
@@ -790,7 +809,7 @@ const rerankableNames = (names) => {
   for (const n of names) {
     const entry = typeof n === 'string' ? { name: n } : n
     if (typeof entry?.name !== 'string' || entry.retired) continue
-    const text = entry.name.trim().toLowerCase()
+    const text = rerankText(entry.name)
     if (!text) continue
     const i = at.get(text)
     if (i === undefined) {

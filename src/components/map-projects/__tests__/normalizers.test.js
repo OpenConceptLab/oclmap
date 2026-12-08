@@ -26,6 +26,7 @@ import {
   filterPropertyBySummary,
   buildRecommendableConceptEntry,
   buildRerankRow,
+  conceptDefHasUsableName,
   compactProperty,
   stripConstantClassAndDatatype,
   filterAndTrimNames,
@@ -1794,6 +1795,24 @@ test('buildRerankRow: past the cap, a text whose later copy is preferred is kept
   const row = buildRerankRow({ reference: { code: '70116' }, display_name: 'Acetaminophen', names }, 'ciel|70116')
   assert.equal(row.names.length, MAX_NAMES_PER_CANDIDATE)
   assert.deepEqual(row.names.at(-1), { name: 'Paracetamol', locale: 'fr', locale_preferred: true })
+})
+
+test('buildRerankRow: names are trimmed as the server trims them, by Python\'s whitespace', () => {
+  // U+FEFF isn't whitespace to Python, so the server scores both spellings.
+  const variants = ['Paracetamol1', 'Paracetamol2', 'Paracetamol3', 'Paracetamol4', 'Paracetamol5', '\uFEFFParacetamol', 'Paracetamol']
+  assert.deepEqual(sent(buildRerankRow({ reference: { code: '70116' }, names: variants }, 'k').names).map(n => n.name), variants)
+  // U+001C-U+001F and U+0085 are whitespace to Python, not to JavaScript's trim().
+  const names = ['\u001c\u0085', { name: '\u001f' }, 'Fever', '\u0085FEVER\u001c']
+  assert.deepEqual(sent(buildRerankRow({ reference: { code: '140238' }, names }, 'k').names), [{ name: 'Fever' }])
+})
+
+test('conceptDefHasUsableName: a display name or a name, given as an object or a non-blank string', () => {
+  assert.equal(conceptDefHasUsableName({ display_name: 'Fever' }), true)
+  assert.equal(conceptDefHasUsableName({ display_name: '  ', names: [{ name: 'Fever', locale: 'en' }] }), true)
+  assert.equal(conceptDefHasUsableName({ names: ['Paracetamol'] }), true)
+  assert.equal(conceptDefHasUsableName({ display_name: '', names: ['  ', '\u0085', null, {}] }), false)
+  assert.equal(conceptDefHasUsableName({ lookup_status: 'pending' }), false)
+  assert.equal(conceptDefHasUsableName(undefined), false)
 })
 
 test('buildRerankRow: carries the concept_key passthrough and the fields $rerank reads; names that are not a list pass through', () => {
