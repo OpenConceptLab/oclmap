@@ -125,7 +125,7 @@ import { fetchNewProjectNotice } from '../common/useCapabilityNote'
 import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
 import { getAIAssistantChoices, getModelUsed, getPromptTemplateKey, createLatestRequestGate } from './aiVisibility'
 import { DEFAULT_ENCODER_MODEL } from './rerankerModels'
-import { normalizeAlgorithmInvocation, hasSuccessfulAlgorithmResponse, getAlgorithmStagesFromResponses, lookupStatusRank, buildRecommendableConceptEntry, stripConstantClassAndDatatype, buildLookupConceptUrl, serializeCandidates, toStoredRowMatchState } from './normalizers'
+import { normalizeAlgorithmInvocation, hasSuccessfulAlgorithmResponse, getAlgorithmStagesFromResponses, lookupStatusRank, buildRecommendableConceptEntry, buildRerankRow, conceptDefHasUsableName, stripConstantClassAndDatatype, buildLookupConceptUrl, serializeCandidates, toStoredRowMatchState } from './normalizers'
 import { createLookupSession, LOOKUP_NOT_FOUND } from './lookupSession'
 import { parseConceptKey } from './conceptKey'
 import { normalizeLookupConfig } from './lookupConfigFields'
@@ -4862,20 +4862,9 @@ const MapProject = () => {
       // -100000 sentinel, which renders as garbage in the candidate list.
       // scheduleRerank will re-fire after ensureLoaded completes (any
       // ConceptRow with rerank_score===undefined keeps the row eligible).
-      const hasName = (typeof def.display_name === 'string' && def.display_name.trim().length > 0)
-        || (Array.isArray(def.names) && def.names.some(n => n?.name))
-      if(!hasName) return
+      if(!conceptDefHasUsableName(def)) return
       seen.add(key)
-      rows.push({
-        concept_key: key,
-        id: def.id || def.reference?.code,
-        url: def.ocl_url,
-        display_name: def.display_name,
-        names: def.names,
-        descriptions: def.descriptions,
-        source: def.source,
-        owner: def.owner
-      })
+      rows.push(buildRerankRow(def, key))
     })
     return rows
   }
@@ -5130,11 +5119,6 @@ const MapProject = () => {
   // ensureLoaded fills the name, writeConceptCachePatch re-fires
   // scheduleRerank for affected rows.
   const RERANK_DEBOUNCE_MS = 300
-  const conceptDefHasUsableName = (def) =>
-    Boolean(
-      (typeof def?.display_name === 'string' && def.display_name.trim().length > 0)
-      || (Array.isArray(def?.names) && def.names.some(n => n?.name))
-    )
   const scheduleRerank = (rowIndex) => {
     if(!isNumber(rowIndex) || !isMountedRef.current) return
     const stage = rowStageRef.current[rowIndex] || {}
@@ -5508,11 +5492,7 @@ const MapProject = () => {
     // any state where display_name is now usable when previously it wasn't),
     // re-fire scheduleRerank for every row that references this key. Those
     // rows became rerank-eligible at this moment and need a score.
-    const wasUsable = (typeof prev?.display_name === 'string' && prev.display_name.trim().length > 0)
-      || (Array.isArray(prev?.names) && prev.names.some(n => n?.name))
-    const nowUsable = (typeof def?.display_name === 'string' && def.display_name.trim().length > 0)
-      || (Array.isArray(def?.names) && def.names.some(n => n?.name))
-    if(!wasUsable && nowUsable && scheduleRerankRef.current) {
+    if(!conceptDefHasUsableName(prev) && conceptDefHasUsableName(def) && scheduleRerankRef.current) {
       Object.entries(rowMatchStateRef.current).forEach(([idx, rowState]) => {
         if(rowState?.concept_rows?.[key]) scheduleRerankRef.current(Number(idx))
       })

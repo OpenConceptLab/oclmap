@@ -25,6 +25,8 @@ import {
   normalizeAlgorithmInvocation,
   filterPropertyBySummary,
   buildRecommendableConceptEntry,
+  buildRerankRow,
+  conceptDefHasUsableName,
   compactProperty,
   stripConstantClassAndDatatype,
   filterAndTrimNames,
@@ -1680,6 +1682,202 @@ test('buildRecommendableConceptEntry: an NE61-shaped candidate is sent with one 
   // The 814 names alone made the entry over 100 KB of JSON.
   assert.ok(JSON.stringify(ne61Names).length > 100000)
   assert.ok(JSON.stringify(entry).length < 1000)
+})
+
+// ============================================================================
+// buildRerankRow: each candidate's names, deduped and capped, on the $rerank
+// path too (OpenConceptLab/ocl_issues#3106).
+// ============================================================================
+
+// The texts oclapi2's reranker scores a row as: its display name, and each
+// plain string or name not retired, trimmed, matched case-insensitively. Two
+// rows with the same texts get the same rerank score.
+const rerankedTexts = ({ display_name, names }) => {
+  const out = new Set()
+  for (const n of [display_name, ...(names || [])]) {
+    const name = typeof n === 'string' ? n : (n?.retired ? null : n?.name)
+    if (typeof name !== 'string' || !name.trim()) continue
+    out.add(name.trim().toLowerCase())
+  }
+  return [...out].sort()
+}
+
+// What a row's names look like on the wire.
+const sent = (names) => JSON.parse(JSON.stringify(names))
+
+test('buildRerankRow: an NE61-shaped candidate is sent with its display name and no copies of it', () => {
+  const def = { reference: { code: 'NE61' }, display_name: NE61_NAME, names: ne61Names }
+  const row = buildRerankRow(def, 'icd11|NE61')
+  assert.deepEqual(row.names, [])
+  assert.deepEqual(rerankedTexts(row), rerankedTexts(def))
+  assert.ok(JSON.stringify(row).length < 1000)
+})
+
+test('buildRerankRow: a list within the cap keeps every name but the display name\'s copy, in every locale, in its own order', () => {
+  const names = [
+    { name: 'Fever', locale: 'en', name_type: 'FULLY_SPECIFIED', locale_preferred: true, external_id: 'a', uuid: '1' },
+    { name: 'Fièvre', locale: 'fr', name_type: 'FULLY_SPECIFIED', locale_preferred: true, uuid: '2' },
+    { name: 'Pyrexia', locale: 'en', name_type: 'SYNONYM', locale_preferred: false, uuid: '3' },
+    { name: 'Febre', locale: 'pt-BR', uuid: '4' },
+    { name: 'Untagged', uuid: '5' }
+  ]
+  const def = { reference: { code: '140238' }, display_name: 'Fever', names }
+  const row = buildRerankRow(def, 'ciel|140238')
+  assert.deepEqual(row.names.map(n => n.name), names.slice(1).map(n => n.name))
+  assert.deepEqual(rerankedTexts(row), rerankedTexts(def))
+})
+
+test('buildRerankRow: duplicates and retired names leave the texts the reranker scores as they were', () => {
+  const names = [
+    { name: 'Old name', locale: 'en', retired: true },
+    { name: 'Malaria', locale: 'en', name_type: 'FULLY_SPECIFIED', retired: true },
+    { name: 'Malaria', locale: 'en', name_type: 'FULLY_SPECIFIED' },
+    { name: 'Malaria', locale: 'en', name_type: 'FULLY_SPECIFIED' },
+    { name: 'Paludisme', locale: 'fr', retired: false },
+    null
+  ]
+  const def = { reference: { code: '116128' }, names }
+  const row = buildRerankRow(def, 'ciel|116128')
+  assert.deepEqual(row.names, [
+    { name: 'Malaria', locale: 'en', name_type: 'FULLY_SPECIFIED' },
+    { name: 'Paludisme', locale: 'fr' }
+  ])
+  assert.deepEqual(rerankedTexts(row), rerankedTexts(def))
+})
+
+test('buildRerankRow: past the cap, a candidate sends MAX_NAMES_PER_CANDIDATE names, its preferred and fully specified ones kept', () => {
+  const synonyms = Array.from({ length: MAX_NAMES_PER_CANDIDATE + 30 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' }))
+  const names = [...synonyms, ...synonyms, { name: 'Acetaminophen', locale: 'en', name_type: 'FULLY_SPECIFIED' }]
+  const row = buildRerankRow({ reference: { code: '70116' }, names }, 'ciel|70116')
+  assert.equal(row.names.length, MAX_NAMES_PER_CANDIDATE)
+  assert.equal(row.names.at(-1).name, 'Acetaminophen')
+})
+
+test('buildRerankRow: names given as plain strings are sent as names', () => {
+  const row = buildRerankRow({ reference: { code: '70116' }, display_name: 'Acetaminophen', names: ['Paracetamol'] }, 'custom|70116')
+  assert.deepEqual(sent(row.names), [{ name: 'Paracetamol' }])
+})
+
+test('buildRerankRow: a blank name takes no slot under the cap', () => {
+  const valid = [
+    ...Array.from({ length: MAX_NAMES_PER_CANDIDATE - 1 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' })),
+    { name: 'Paracetamol', locale: 'en' }
+  ]
+  for (const blank of ['', '  ', { name: '' }, { name: ' \t ', locale: 'en' }, { name: null }, {}]) {
+    const row = buildRerankRow({ reference: { code: '70116' }, display_name: 'Acetaminophen', names: [blank, ...valid] }, 'ciel|70116')
+    assert.deepEqual(row.names.map(n => n.name), valid.map(n => n.name), JSON.stringify(blank))
+  }
+})
+
+test('buildRerankRow: a text in two locales counts once, so 50 distinct texts are all sent', () => {
+  const names = [
+    { name: 'Fever', locale: 'en' },
+    { name: 'Fever', locale: 'fr' },
+    ...Array.from({ length: MAX_NAMES_PER_CANDIDATE - 2 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' })),
+    { name: 'Paracetamol', locale: 'en' }
+  ]
+  const def = { reference: { code: '70116' }, display_name: 'Acetaminophen', names }
+  const row = buildRerankRow(def, 'ciel|70116')
+  assert.equal(row.names.length, MAX_NAMES_PER_CANDIDATE)
+  assert.deepEqual(row.names[0], { name: 'Fever', locale: 'en' })
+  assert.equal(row.names.at(-1).name, 'Paracetamol')
+  assert.deepEqual(rerankedTexts(row), rerankedTexts(def))
+})
+
+test('buildRerankRow: a name repeating the display name takes no slot, so 50 other texts are all sent', () => {
+  const names = [
+    { name: 'Acetaminophen', locale: 'en', name_type: 'FULLY_SPECIFIED', locale_preferred: true },
+    ...Array.from({ length: MAX_NAMES_PER_CANDIDATE - 1 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' })),
+    { name: 'Paracetamol', locale: 'en' }
+  ]
+  const def = { reference: { code: '70116' }, display_name: 'Acetaminophen', names }
+  const row = buildRerankRow(def, 'ciel|70116')
+  assert.deepEqual(row.names.map(n => n.name), names.slice(1).map(n => n.name))
+  assert.deepEqual(rerankedTexts(row), rerankedTexts(def))
+  // The display name is matched as the server matches it: trimmed, any case.
+  const spaced = buildRerankRow({ ...def, display_name: ' ACETAMINOPHEN\u0085' }, 'ciel|70116')
+  assert.equal(spaced.names.at(-1).name, 'Paracetamol')
+})
+
+test('buildRerankRow: within the cap, a spelling repeated with other spacing is sent once, where it first appears, and spellings differing in case are all sent', () => {
+  const names = ['fever ', { name: 'Pyrexia', locale: 'en' }, { name: 'FEVER', locale: 'en' }, ' Fever', 'fever']
+  const row = buildRerankRow({ reference: { code: '140238' }, display_name: 'Raised temperature', names }, 'ciel|140238')
+  assert.deepEqual(sent(row.names), [{ name: 'fever ' }, { name: 'Pyrexia', locale: 'en' }, { name: 'FEVER', locale: 'en' }, { name: ' Fever' }])
+})
+
+test('buildRerankRow: within the cap, a name differing from the display name in case alone is sent', () => {
+  // Unicode 16 lowercases U+A7CB to U+0264; the server's Python 3.12 (Unicode 15) doesn't, so it scores both.
+  const row = buildRerankRow({ reference: { code: 'X' }, display_name: '\uA7CB syndrome', names: ['\u0264 syndrome'] }, 'k')
+  assert.deepEqual(sent(row.names), [{ name: '\u0264 syndrome' }])
+  assert.deepEqual(sent(buildRerankRow({ reference: { code: 'X' }, display_name: 'Fever', names: ['FEVER'] }, 'k').names), [{ name: 'FEVER' }])
+})
+
+test('buildRerankRow: past the cap, spellings differing in case alone count once, so 50 distinct texts are all sent', () => {
+  const names = [
+    { name: 'Fever', locale: 'en' },
+    { name: 'FEVER', locale: 'fr' },
+    ...Array.from({ length: MAX_NAMES_PER_CANDIDATE - 2 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' })),
+    { name: 'Paracetamol', locale: 'en' }
+  ]
+  const def = { reference: { code: '70116' }, display_name: 'Acetaminophen', names }
+  const row = buildRerankRow(def, 'ciel|70116')
+  assert.deepEqual(row.names.map(n => n.name), names.filter(n => n.name !== 'FEVER').map(n => n.name))
+  assert.deepEqual(rerankedTexts(row), rerankedTexts(def))
+})
+
+test('buildRerankRow: past the cap, a text whose later copy is preferred is kept, as first spelled', () => {
+  const names = [
+    ...Array.from({ length: MAX_NAMES_PER_CANDIDATE + 10 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' })),
+    { name: 'Paracetamol', locale: 'en' },
+    { name: 'PARACETAMOL', locale: 'fr', locale_preferred: true }
+  ]
+  const row = buildRerankRow({ reference: { code: '70116' }, display_name: 'Acetaminophen', names }, 'ciel|70116')
+  assert.equal(row.names.length, MAX_NAMES_PER_CANDIDATE)
+  assert.deepEqual(row.names.at(-1), { name: 'Paracetamol', locale: 'fr', locale_preferred: true })
+})
+
+test('buildRerankRow: names are trimmed as the server trims them, by Python\'s whitespace', () => {
+  // U+FEFF isn't whitespace to Python, so the server scores both spellings.
+  const variants = ['Paracetamol1', 'Paracetamol2', 'Paracetamol3', 'Paracetamol4', 'Paracetamol5', '\uFEFFParacetamol', 'Paracetamol']
+  assert.deepEqual(sent(buildRerankRow({ reference: { code: '70116' }, names: variants }, 'k').names).map(n => n.name), variants)
+  // U+001C-U+001F and U+0085 are whitespace to Python, not to JavaScript's trim().
+  const names = ['\u001c\u0085', { name: '\u001f' }, 'Fever', '\u0085Fever\u001c']
+  assert.deepEqual(sent(buildRerankRow({ reference: { code: '140238' }, names }, 'k').names), [{ name: 'Fever' }])
+})
+
+test('buildRerankRow: a name with a long run of inner spaces is trimmed in linear time', () => {
+  const name = `Para${' '.repeat(200000)}cetamol`
+  const started = Date.now()
+  const row = buildRerankRow({ reference: { code: '70116' }, names: [name, ` ${name} `] }, 'k')
+  assert.ok(Date.now() - started < 1000)
+  assert.deepEqual(row.names.map(n => n.name), [name])
+})
+
+test('conceptDefHasUsableName: a display name or a name, given as an object or a non-blank string', () => {
+  assert.equal(conceptDefHasUsableName({ display_name: 'Fever' }), true)
+  assert.equal(conceptDefHasUsableName({ display_name: '  ', names: [{ name: 'Fever', locale: 'en' }] }), true)
+  assert.equal(conceptDefHasUsableName({ names: ['Paracetamol'] }), true)
+  assert.equal(conceptDefHasUsableName({ display_name: '', names: ['  ', '\u0085', null, {}] }), false)
+  assert.equal(conceptDefHasUsableName({ lookup_status: 'pending' }), false)
+  assert.equal(conceptDefHasUsableName(undefined), false)
+})
+
+test('buildRerankRow: carries the concept_key passthrough and the fields $rerank reads; names that are not a list pass through', () => {
+  const def = {
+    reference: { code: 'NE61' }, ocl_url: '/orgs/WHO/sources/ICD-11/concepts/NE61/', display_name: 'Harmful effects',
+    descriptions: [{ description: 'Kept as is', locale: 'en', external_id: 'x' }], source: 'ICD-11', owner: 'WHO'
+  }
+  assert.deepEqual(buildRerankRow(def, 'icd11|NE61'), {
+    concept_key: 'icd11|NE61',
+    id: 'NE61',
+    url: '/orgs/WHO/sources/ICD-11/concepts/NE61/',
+    display_name: 'Harmful effects',
+    names: undefined,
+    descriptions: def.descriptions,
+    source: 'ICD-11',
+    owner: 'WHO'
+  })
+  assert.equal(buildRerankRow({ ...def, id: 'own-id' }, 'icd11|NE61').id, 'own-id')
 })
 
 // ============================================================================
