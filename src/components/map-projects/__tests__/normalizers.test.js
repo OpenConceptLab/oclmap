@@ -1737,13 +1737,6 @@ test('buildRerankRow: duplicates and retired names leave the texts the reranker 
   assert.deepEqual(rerankedTexts(row.names), rerankedTexts(names))
 })
 
-test('buildRerankRow: names given as plain strings are sent as names, once each', () => {
-  const names = ['Paracetamol', 'Paracetamol', 'Tylenol']
-  const row = buildRerankRow({ reference: { code: 'X1' }, display_name: 'Acetaminophen', names }, 'custom|X1')
-  assert.deepEqual(JSON.parse(JSON.stringify(row.names)), [{ name: 'Paracetamol' }, { name: 'Tylenol' }])
-  assert.deepEqual(rerankedTexts(row.names), ['paracetamol', 'tylenol'])
-})
-
 test('buildRerankRow: past the cap, a candidate sends MAX_NAMES_PER_CANDIDATE names, its preferred and fully specified ones kept', () => {
   const synonyms = Array.from({ length: MAX_NAMES_PER_CANDIDATE + 30 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' }))
   const names = [...synonyms, ...synonyms, { name: 'Acetaminophen', locale: 'en', name_type: 'FULLY_SPECIFIED' }]

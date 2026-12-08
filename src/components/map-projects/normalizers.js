@@ -778,17 +778,14 @@ export const buildRecommendableConceptEntry = ({
  * the response is matched back by. Names are deduped and capped as for the AI
  * Assistant but not filtered by locale, so a list within the cap keeps every
  * name (OpenConceptLab/ocl_issues#3106). Retired ones are left out first, as
- * the trim drops the flag the reranker skips them by; plain-string names
- * (custom algorithms) are sent as `{ name }`. Pure.
+ * the trim drops the flag the reranker skips them by. Pure.
  */
 export const buildRerankRow = (def, key) => ({
   concept_key: key,
   id: def.id || def.reference?.code,
   url: def.ocl_url,
   display_name: def.display_name,
-  names: Array.isArray(def.names)
-    ? filterAndTrimNames(def.names.map(n => (typeof n === 'string' ? { name: n } : n)).filter(n => !n?.retired), [])
-    : def.names,
+  names: Array.isArray(def.names) ? filterAndTrimNames(def.names.filter(n => !n?.retired), []) : def.names,
   descriptions: def.descriptions,
   source: def.source,
   owner: def.owner
