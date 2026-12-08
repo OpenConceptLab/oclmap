@@ -1,4 +1,5 @@
 import React from 'react'
+import { needsSessionToken } from '../../services/tokenScope.js'
 
 export const getPreviewEligibleRowIndexes = (rows, preview) => {
   if(!Array.isArray(rows))
@@ -90,13 +91,22 @@ export const countAIOnlyRows = (rowIndexes, analysableRowIndexes) => {
   return { analyse, skip: all.length - analyse }
 }
 
-// Why an Auto Match run would do nothing, or null (ocl_issues#2872).
+// The algorithms a run would send without their API token: a saved one isn't
+// shown, so it's entered again each session. Only a run that retrieves
+// candidates calls them.
+export const getAPITokenNeededAlgos = (algos, retrieveCandidates) =>
+  retrieveCandidates ? (algos || []).filter(needsSessionToken) : []
+
+// Why an Auto Match run would do nothing, or can't start yet, or null
+// (ocl_issues#2872, ocl_issues#3090).
 export const getAutoMatchBlocker = ({
   rowsInScope = 0,
   hasAlgorithms = false,
   retrieveCandidates = false,
   runAI = false,
   aiRowsToAnalyse = 0,
+  apiTokensNeeded = 0,
+  lookupTokenNeeded = false,
 } = {}) => {
   if(!rowsInScope)
     return 'no_rows'
@@ -104,6 +114,11 @@ export const getAutoMatchBlocker = ({
     return hasAlgorithms ? 'no_step' : 'no_algorithms'
   if(!retrieveCandidates && !aiRowsToAnalyse)
     return 'no_ai_rows'
+  if(retrieveCandidates && apiTokensNeeded > 0)
+    return 'api_token_needed'
+  // Every run looks concepts up, an AI-only one too.
+  if(lookupTokenNeeded)
+    return 'lookup_token_needed'
   return null
 }
 
