@@ -2,8 +2,8 @@ import React from 'react'
 import axios from 'axios'
 import { useTranslation } from 'react-i18next'
 
-import { currentUserToken, getAPIURL } from '../../common/utils'
-import { getCapabilityNoteRequest, toCapabilityNote, toCapabilityNoteKey, useKeptCapabilityNote } from './capabilityNote'
+import { currentUserToken, getAPIURL, getCurrentUser } from '../../common/utils'
+import { fetchCapabilityNotice, getCapabilityNoteRequest, toCapabilityNote, toCapabilityNoteKey, useKeptCapabilityNote } from './capabilityNote'
 
 // The API's line about `capability` for `owner`, asked for again when the
 // owner changes; null while `enabled` is false, until the reply arrives, and
@@ -33,5 +33,11 @@ const useCapabilityNote = (capability, owner, enabled = true) => {
 
   return note
 }
+
+// The API's notice for a new project stopped here, before the API is asked to
+// create it (getNewProjectBlockReason): only the limit on projects has one.
+export const fetchNewProjectNotice = (reason, lang) => reason === 'projects' ?
+  fetchCapabilityNotice(axios.get, {baseURL: getAPIURL(), token: currentUserToken(), capability: 'mapper.projects', owner: getCurrentUser()?.url, lang}) :
+  Promise.resolve(null)
 
 export default useCapabilityNote
