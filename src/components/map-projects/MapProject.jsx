@@ -4863,7 +4863,7 @@ const MapProject = () => {
       // scheduleRerank will re-fire after ensureLoaded completes (any
       // ConceptRow with rerank_score===undefined keeps the row eligible).
       const hasName = (typeof def.display_name === 'string' && def.display_name.trim().length > 0)
-        || (Array.isArray(def.names) && def.names.some(n => n?.name))
+        || (Array.isArray(def.names) && def.names.some(n => (typeof n === 'string' ? n.trim() : n?.name)))
       if(!hasName) return
       seen.add(key)
       rows.push(buildRerankRow(def, key))

@@ -647,6 +647,9 @@ export const MAX_NAMES_PER_CANDIDATE = 50
 const isFullySpecified = (nameType) =>
   typeof nameType === 'string' && nameType.toLowerCase().replace(/[^a-z]/g, '') === 'fullyspecified'
 
+// The names kept first past the cap.
+const isPriorityName = (n) => n.locale_preferred === true || isFullySpecified(n.name_type)
+
 /**
  * Filter a list of `names[*]` entries by primary-subtag match against the
  * effective locale set, then trim each surviving entry to the LLM-relevant
@@ -694,7 +697,7 @@ export const filterAndTrimNames = (names, effectiveLocales) => {
   }
   if (out.length <= MAX_NAMES_PER_CANDIDATE) return out
   const rank = (n) => {
-    if (n.locale_preferred || isFullySpecified(n.name_type)) return 0
+    if (isPriorityName(n)) return 0
     return set.has(primarySubtag(n.locale)) ? 1 : 2
   }
   // Array sort is stable, so each rank keeps the source's order.
@@ -774,18 +777,44 @@ export const buildRecommendableConceptEntry = ({
 }
 
 /**
+ * The names oclapi2's reranker scores, in their order: a name may be a plain
+ * string, retired and blank names are skipped, and a text counts once, trimmed
+ * and case-insensitive. Strings become `{ name }`. Retired names are left out
+ * here because the trim drops the flag the reranker skips them by. A text keeps
+ * its first copy's place and spelling, and takes a later copy's tags when that
+ * copy is preferred or fully specified, so the cap still keeps it first. Pure.
+ */
+const rerankableNames = (names) => {
+  const out = []
+  const at = new Map()
+  for (const n of names) {
+    const entry = typeof n === 'string' ? { name: n } : n
+    if (typeof entry?.name !== 'string' || entry.retired) continue
+    const text = entry.name.trim().toLowerCase()
+    if (!text) continue
+    const i = at.get(text)
+    if (i === undefined) {
+      at.set(text, out.length)
+      out.push(entry)
+    } else if (isPriorityName(entry) && !isPriorityName(out[i])) {
+      out[i] = { ...entry, name: out[i].name }
+    }
+  }
+  return out
+}
+
+/**
  * One `$rerank` row from a ConceptDefinition; `concept_key` is the passthrough
- * the response is matched back by. Names are deduped and capped as for the AI
- * Assistant but not filtered by locale, so a list within the cap keeps every
- * name (OpenConceptLab/ocl_issues#3106). Retired ones are left out first, as
- * the trim drops the flag the reranker skips them by. Pure.
+ * the response is matched back by. Its names are the ones the reranker scores,
+ * each text once, trimmed and capped as for the AI Assistant but not filtered
+ * by locale (OpenConceptLab/ocl_issues#3106). Pure.
  */
 export const buildRerankRow = (def, key) => ({
   concept_key: key,
   id: def.id || def.reference?.code,
   url: def.ocl_url,
   display_name: def.display_name,
-  names: Array.isArray(def.names) ? filterAndTrimNames(def.names.filter(n => !n?.retired), []) : def.names,
+  names: Array.isArray(def.names) ? filterAndTrimNames(rerankableNames(def.names), []) : def.names,
   descriptions: def.descriptions,
   source: def.source,
   owner: def.owner

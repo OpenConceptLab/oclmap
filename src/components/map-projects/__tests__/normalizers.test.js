@@ -1688,17 +1688,21 @@ test('buildRecommendableConceptEntry: an NE61-shaped candidate is sent with one 
 // path too (OpenConceptLab/ocl_issues#3106).
 // ============================================================================
 
-// The texts oclapi2's reranker scores a row's names as: each name not
-// retired, trimmed, matched case-insensitively. Two lists with the same texts
-// get the same rerank score.
+// The texts oclapi2's reranker scores a row's names as: each plain string or
+// name not retired, trimmed, matched case-insensitively. Two lists with the
+// same texts get the same rerank score.
 const rerankedTexts = (names) => {
   const out = new Set()
   for (const n of names || []) {
-    if (n?.retired || typeof n?.name !== 'string' || !n.name.trim()) continue
-    out.add(n.name.trim().toLowerCase())
+    const name = typeof n === 'string' ? n : (n?.retired ? null : n?.name)
+    if (typeof name !== 'string' || !name.trim()) continue
+    out.add(name.trim().toLowerCase())
   }
   return [...out].sort()
 }
+
+// What a row's names look like on the wire.
+const sent = (names) => JSON.parse(JSON.stringify(names))
 
 test('buildRerankRow: an NE61-shaped candidate is sent with one name', () => {
   const row = buildRerankRow({ reference: { code: 'NE61' }, display_name: NE61_NAME, names: ne61Names }, 'icd11|NE61')
@@ -1743,6 +1747,53 @@ test('buildRerankRow: past the cap, a candidate sends MAX_NAMES_PER_CANDIDATE na
   const row = buildRerankRow({ reference: { code: '70116' }, names }, 'ciel|70116')
   assert.equal(row.names.length, MAX_NAMES_PER_CANDIDATE)
   assert.equal(row.names.at(-1).name, 'Acetaminophen')
+})
+
+test('buildRerankRow: names given as plain strings are sent as names', () => {
+  const row = buildRerankRow({ reference: { code: '70116' }, display_name: 'Acetaminophen', names: ['Paracetamol'] }, 'custom|70116')
+  assert.deepEqual(sent(row.names), [{ name: 'Paracetamol' }])
+})
+
+test('buildRerankRow: a blank name takes no slot under the cap', () => {
+  const valid = [
+    ...Array.from({ length: MAX_NAMES_PER_CANDIDATE - 1 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' })),
+    { name: 'Paracetamol', locale: 'en' }
+  ]
+  for (const blank of ['', '  ', { name: '' }, { name: ' \t ', locale: 'en' }, { name: null }, {}]) {
+    const row = buildRerankRow({ reference: { code: '70116' }, display_name: 'Acetaminophen', names: [blank, ...valid] }, 'ciel|70116')
+    assert.deepEqual(row.names.map(n => n.name), valid.map(n => n.name), JSON.stringify(blank))
+  }
+})
+
+test('buildRerankRow: a text in two locales counts once, so 50 distinct texts are all sent', () => {
+  const names = [
+    { name: 'Fever', locale: 'en' },
+    { name: 'Fever', locale: 'fr' },
+    ...Array.from({ length: MAX_NAMES_PER_CANDIDATE - 2 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' })),
+    { name: 'Paracetamol', locale: 'en' }
+  ]
+  const row = buildRerankRow({ reference: { code: '70116' }, display_name: 'Acetaminophen', names }, 'ciel|70116')
+  assert.equal(row.names.length, MAX_NAMES_PER_CANDIDATE)
+  assert.deepEqual(row.names[0], { name: 'Fever', locale: 'en' })
+  assert.equal(row.names.at(-1).name, 'Paracetamol')
+  assert.deepEqual(rerankedTexts(row.names), rerankedTexts(names))
+})
+
+test('buildRerankRow: a text repeated in another case or spacing is sent once, as first spelled and where it first appears', () => {
+  const names = ['fever ', { name: 'Pyrexia', locale: 'en' }, { name: 'FEVER', locale: 'en' }, ' Fever']
+  const row = buildRerankRow({ reference: { code: '140238' }, display_name: 'Fever', names }, 'ciel|140238')
+  assert.deepEqual(sent(row.names), [{ name: 'fever ' }, { name: 'Pyrexia', locale: 'en' }])
+})
+
+test('buildRerankRow: past the cap, a text whose later copy is preferred is kept, as first spelled', () => {
+  const names = [
+    ...Array.from({ length: MAX_NAMES_PER_CANDIDATE + 10 }, (_, i) => ({ name: `Brand ${i}`, locale: 'en' })),
+    { name: 'Paracetamol', locale: 'en' },
+    { name: 'PARACETAMOL', locale: 'fr', locale_preferred: true }
+  ]
+  const row = buildRerankRow({ reference: { code: '70116' }, display_name: 'Acetaminophen', names }, 'ciel|70116')
+  assert.equal(row.names.length, MAX_NAMES_PER_CANDIDATE)
+  assert.deepEqual(row.names.at(-1), { name: 'Paracetamol', locale: 'fr', locale_preferred: true })
 })
 
 test('buildRerankRow: carries the concept_key passthrough and the fields $rerank reads; names that are not a list pass through', () => {
