@@ -443,10 +443,11 @@ const deferred = () => {
   return parts
 }
 
-// A page whose sign-in the API has turned down. Each ID-token lookup and each
-// renewal waits until the test answers it.
+// A page whose sign-in the API has turned down. Each ID-token lookup, each
+// renewal and each refresh of the user after one waits until the test answers
+// it. After the refresh, the page reloads unless it stays, as utils.js does.
 const signingOut = ({hasWork = false} = {}) => {
-  const page = {hasWork, lookups: [], renewals: [], signedOut: [], checks: 0, used: []}
+  const page = {hasWork, lookups: [], renewals: [], signedOut: [], checks: 0, used: [], reloads: 0}
   page.logout = createSignOut({
     lookUpIdToken: () => { const lookup = deferred(); page.lookups.push(lookup); return lookup.promise },
     signOut: (redirectToLogin, forced) => page.signedOut.push({redirectToLogin, forced}),
@@ -456,15 +457,19 @@ const signingOut = ({hasWork = false} = {}) => {
     keepsPage: () => page.hasWork,
     checkSignIn: () => { page.checks += 1 },
     signOut: page.logout,
-    useTokens: (tokens, staysInstead) => page.used.push({tokens, stays: staysInstead()}),
+    useTokens: (tokens, staysInstead) => {
+      const refresh = deferred()
+      page.used.push({tokens, refresh})
+      return refresh.promise.then(() => staysInstead() || page.reloads++)
+    },
   })
   return page
 }
 
-test('createSignOut: an automatic sign-out goes ahead once, however many requests were turned down', async () => {
+test('createSignOut: the first turned-down request decides, and the others share its sign-out', async () => {
   const page = signingOut()
-  const first = page.logout(true, true, () => page.hasWork)
-  const second = page.logout(true, true, () => page.hasWork)
+  const first = page.logout(true, true, () => false)
+  const second = page.logout(true, true, () => true)
   assert.equal(first, second)
   page.lookups[0].resolve()
   await first
@@ -515,10 +520,25 @@ test('createRenewal: the requests turned down together share one renewal, and th
   const first = page.renewOrSignOut()
   assert.equal(page.renewOrSignOut(), first)
   page.renewals[0].resolve({access_token: 't2', id_token: 'i2'})
+  await settle()
+  page.used[0].refresh.resolve()
   await first
   assert.equal(page.renewals.length, 1)
-  assert.deepEqual(page.used, [{tokens: {access_token: 't2', id_token: 'i2'}, stays: false}])
-  assert.equal(page.checks, 0)
+  assert.deepEqual(page.used.map(({tokens}) => tokens), [{access_token: 't2', id_token: 'i2'}])
+  assert.deepEqual([page.reloads, page.checks], [1, 0])
+})
+
+test('createRenewal: work that starts while the new tokens are kept keeps the page instead of reloading it', async () => {
+  const page = signingOut()
+  const renewal = page.renewOrSignOut()
+  page.renewals[0].resolve({access_token: 't2', id_token: 'i2'})
+  await settle()
+  page.hasWork = true
+  page.used[0].refresh.resolve()
+  await renewal
+  assert.deepEqual([page.reloads, page.checks], [0, 1])
+  page.renewOrSignOut()
+  assert.equal(page.renewals.length, 2)
 })
 
 test('createRenewal: work started during the renewal keeps the page and checks the sign-in, and the next refusal renews again', async () => {
@@ -526,8 +546,9 @@ test('createRenewal: work started during the renewal keeps the page and checks t
   const renewal = page.renewOrSignOut()
   page.hasWork = true
   page.renewals[0].resolve({access_token: 't2', id_token: 'i2'})
-  assert.equal(await renewal, undefined)
+  await settle()
   assert.deepEqual([page.used, page.signedOut, page.lookups.length, page.checks], [[], [], 0, 1])
+  assert.equal(await renewal, undefined)
   page.renewOrSignOut()
   assert.equal(page.renewals.length, 2)
 })
