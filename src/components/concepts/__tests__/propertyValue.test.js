@@ -42,9 +42,14 @@ test('getPropertyLabel uses the fallback only when there is no display', () => {
 
 // OpenConceptLab/ocl_online#929: a reopened project's targets wait for the
 // target version instead of showing the class and datatype fallback.
-test('getSummaryPropertyCodes is null until the target version loads', () => {
-  assert.equal(getSummaryPropertyCodes(false), null)
-  assert.equal(getSummaryPropertyCodes(undefined), null)
+test('getSummaryPropertyCodes is null while the target version is being read', () => {
+  assert.equal(getSummaryPropertyCodes(false, true), null)
+  assert.equal(getSummaryPropertyCodes(undefined, true), null)
+})
+
+test('getSummaryPropertyCodes falls back once a target version read fails or finds none', () => {
+  assert.deepEqual(getSummaryPropertyCodes(false, false), [])
+  assert.deepEqual(getSummaryPropertyCodes(undefined), [])
 })
 
 test('getSummaryPropertyCodes gives the version\'s pinned codes', () => {

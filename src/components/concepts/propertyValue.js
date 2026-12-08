@@ -21,12 +21,13 @@ export const getPropertyValue = property => {
 export const getPropertyLabel = (property, fallback) => property?.display || fallback || property?.code
 
 // The property codes a concept's summary shows: the target version's pinned
-// codes, or none to fall back to its class and datatype. Null while the version
-// hasn't loaded, so a summary waits for it instead of showing the fallback
-// (OpenConceptLab/ocl_online#929).
-export const getSummaryPropertyCodes = repoVersion => {
-  if(!repoVersion)
+// codes, or none to fall back to its class and datatype. Null while the target
+// version is still being read, so a summary waits for it instead of showing the
+// fallback (OpenConceptLab/ocl_online#929). A version whose read failed or that
+// wasn't found falls back.
+export const getSummaryPropertyCodes = (repoVersion, isTargetLoading = false) => {
+  if(isTargetLoading && !repoVersion)
     return null
-  const codes = repoVersion.meta?.display?.concept_summary_properties
+  const codes = repoVersion?.meta?.display?.concept_summary_properties
   return Array.isArray(codes) ? codes : []
 }

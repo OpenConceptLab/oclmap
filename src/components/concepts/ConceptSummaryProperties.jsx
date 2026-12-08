@@ -7,9 +7,9 @@ import map from 'lodash/map'
 import { getPropertyLabel, getPropertyValue, getSummaryPropertyCodes } from './propertyValue'
 
 
-const ConceptSummaryProperties = ({concept, repoVersion}) => {
+const ConceptSummaryProperties = ({concept, repoVersion, isTargetLoading}) => {
   const getProperties = () => {
-    const summaryProperties = getSummaryPropertyCodes(repoVersion)
+    const summaryProperties = getSummaryPropertyCodes(repoVersion, isTargetLoading)
     if(summaryProperties === null)
       return []
     if(summaryProperties.length > 0) {
