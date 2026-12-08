@@ -18,7 +18,7 @@ import APIService from '../services/APIService';
 import GAService from '../services/GAService';
 import { requestWithCapacityRetry } from '../services/capacity'
 import { ensureIdToken, prepareSignOut, settleForcedSignOut, renewSessionSilently, silentSignIn } from './ssoSession';
-import { createSignInWait } from './signInWait';
+import { createSignInWait, createSignOut, createRenewal } from './signInWait';
 import { SERVER_CONFIGS } from './serverConfigs';
 import { legacyHashRoute, isSameSitePath } from './history';
 import { resolveV3URL, resolveIntegratedV3URL } from './appUrls';
@@ -673,28 +673,11 @@ export const getRandomColor = () => `#${Math.floor(Math.random()*16777215).toStr
 
 const exchangeSilentCode = body => APIService.users().appendToUrl('oidc/code-exchange/').post(body, false).then(res => res.data);
 
-// Several requests can be turned down at once; the first one decides, so later ones can't undo its sign-out.
-let signingOut = null
-// staysInstead is an automatic sign-out's: called last, it returns true when the page must stay after all. One the
-// person asked for has none, and goes ahead even if an automatic one is under way.
-let askedSignOut = null
-export const logoutUser = (redirectToLogin, forced, staysInstead) => {
-  if(!staysInstead)
-    askedSignOut = () => signOutUser(redirectToLogin, forced)
-  signingOut = signingOut || ensureIdToken(exchangeSilentCode).then(() => {
-    if(askedSignOut)
-      return askedSignOut()
-    if(!staysInstead())
-      return signOutUser(redirectToLogin, forced)
-    signingOut = null
-    return undefined
-  }).catch(error => {
-    signingOut = null
-    askedSignOut = null
-    throw error
-  })
-  return signingOut
-}
+// Its order, and renewOrSignOut's, are in signInWait.js, where node can test them.
+export const logoutUser = createSignOut({
+  lookUpIdToken: () => ensureIdToken(exchangeSilentCode),
+  signOut: (redirectToLogin, forced) => signOutUser(redirectToLogin, forced),
+})
 
 const USER_CACHE_QUERY = {includeAuthGroups: true, includeSubscribedOrgs: true, includeFollowing: true, includeCapabilities: true}
 
@@ -726,30 +709,19 @@ export const signInWait = createSignInWait({
   },
 })
 
-// The API turned the token down: renew it silently while the Keycloak session lives on, and sign out only if
-// that fails. The reload sends every request again with the new token.
-let renewing = null
-// Something was started since: the page stays, and waits for the sign-in.
-const stayForNewWork = () => {
-  if(!signInWait.keepsPage())
-    return false
-  renewing = null
-  signInWait.checkSignIn()
-  return true
-}
-export const renewOrSignOut = () => {
-  renewing = renewing || renewSessionSilently(exchangeSilentCode).then(tokens => {
-    if(stayForNewWork())
-      return undefined
-    if(!tokens?.id_token)
-      return logoutUser(true, true, stayForNewWork)
+export const renewOrSignOut = createRenewal({
+  renew: () => renewSessionSilently(exchangeSilentCode),
+  keepsPage: () => signInWait.keepsPage(),
+  checkSignIn: () => signInWait.checkSignIn(),
+  signOut: logoutUser,
+  // The reload sends every request again with the new token.
+  useTokens: (tokens, staysInstead) => {
     localStorage.removeItem('server_configs')
     storeTokens(tokens)
-    const reload = () => stayForNewWork() || window.location.reload()
+    const reload = () => staysInstead() || window.location.reload()
     return refreshCurrentUserCache(reload, reload)
-  })
-  return renewing
-}
+  },
+})
 
 const signOutUser = (redirectToLogin, forced) => {
   const clearTokens = () => {

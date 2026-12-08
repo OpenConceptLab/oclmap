@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createSignInWait } from '../signInWait.js'
+import { createSignInWait, createSignOut, createRenewal } from '../signInWait.js'
 
 const SAM = {uuid: '7', username: 'sam', name: 'Sam'}
 const refusal = (status, data = {}) => Object.assign(new Error(`${status}`), {response: {status, data}})
@@ -433,4 +433,143 @@ test('a sign-in the browser can\'t store asks again, rather than leaving the pag
   world.token = 't2'
   await world.wait.signedInElsewhere()
   assert.equal((await row).data, 'row 1')
+})
+
+// ---------- Signing out and renewing (createSignOut, createRenewal) ----------
+
+const deferred = () => {
+  const parts = {}
+  parts.promise = new Promise((resolve, reject) => Object.assign(parts, {resolve, reject}))
+  return parts
+}
+
+// A page whose sign-in the API has turned down. Each ID-token lookup, each
+// renewal and each refresh of the user after one waits until the test answers
+// it. After the refresh, the page reloads unless it stays, as utils.js does.
+const signingOut = ({hasWork = false} = {}) => {
+  const page = {hasWork, lookups: [], renewals: [], signedOut: [], checks: 0, used: [], reloads: 0}
+  page.logout = createSignOut({
+    lookUpIdToken: () => { const lookup = deferred(); page.lookups.push(lookup); return lookup.promise },
+    signOut: (redirectToLogin, forced) => page.signedOut.push({redirectToLogin, forced}),
+  })
+  page.renewOrSignOut = createRenewal({
+    renew: () => { const renewal = deferred(); page.renewals.push(renewal); return renewal.promise },
+    keepsPage: () => page.hasWork,
+    checkSignIn: () => { page.checks += 1 },
+    signOut: page.logout,
+    useTokens: (tokens, staysInstead) => {
+      const refresh = deferred()
+      page.used.push({tokens, refresh})
+      return refresh.promise.then(() => staysInstead() || page.reloads++)
+    },
+  })
+  return page
+}
+
+test('createSignOut: the first turned-down request decides, and the others share its sign-out', async () => {
+  const page = signingOut()
+  const first = page.logout(true, true, () => false)
+  const second = page.logout(true, true, () => true)
+  assert.equal(first, second)
+  page.lookups[0].resolve()
+  await first
+  assert.equal(page.lookups.length, 1)
+  assert.deepEqual(page.signedOut, [{redirectToLogin: true, forced: true}])
+})
+
+test('createSignOut: work that starts during the ID-token lookup keeps the page, and a later sign-out looks up again', async () => {
+  const page = signingOut()
+  const automatic = page.logout(true, true, () => page.hasWork)
+  page.hasWork = true
+  page.lookups[0].resolve()
+  assert.equal(await automatic, undefined)
+  assert.deepEqual(page.signedOut, [])
+  page.hasWork = false
+  const again = page.logout(true, true, () => page.hasWork)
+  assert.equal(page.lookups.length, 2)
+  page.lookups[1].resolve()
+  await again
+  assert.deepEqual(page.signedOut, [{redirectToLogin: true, forced: true}])
+})
+
+test('createSignOut: a pressed sign-out joins an automatic one under way, and goes ahead even if the page would stay', async () => {
+  const page = signingOut()
+  const automatic = page.logout(true, true, () => page.hasWork)
+  page.hasWork = true
+  const pressed = page.logout(false, false)
+  assert.equal(pressed, automatic)
+  page.lookups[0].resolve()
+  await pressed
+  assert.equal(page.lookups.length, 1)
+  assert.deepEqual(page.signedOut, [{redirectToLogin: false, forced: false}])
+})
+
+test('createSignOut: a failed lookup ends the sign-out, so the next one tries again without the earlier press', async () => {
+  const page = signingOut()
+  const pressed = page.logout(false, false)
+  page.lookups[0].reject(new Error('lookup failed'))
+  await assert.rejects(pressed, /lookup failed/)
+  const automatic = page.logout(true, true, () => page.hasWork)
+  page.lookups[1].resolve()
+  await automatic
+  assert.deepEqual(page.signedOut, [{redirectToLogin: true, forced: true}])
+})
+
+test('createRenewal: the requests turned down together share one renewal, and the new tokens are used once', async () => {
+  const page = signingOut()
+  const first = page.renewOrSignOut()
+  assert.equal(page.renewOrSignOut(), first)
+  page.renewals[0].resolve({access_token: 't2', id_token: 'i2'})
+  await settle()
+  page.used[0].refresh.resolve()
+  await first
+  assert.equal(page.renewals.length, 1)
+  assert.deepEqual(page.used.map(({tokens}) => tokens), [{access_token: 't2', id_token: 'i2'}])
+  assert.deepEqual([page.reloads, page.checks], [1, 0])
+})
+
+test('createRenewal: work that starts while the new tokens are kept keeps the page instead of reloading it', async () => {
+  const page = signingOut()
+  const renewal = page.renewOrSignOut()
+  page.renewals[0].resolve({access_token: 't2', id_token: 'i2'})
+  await settle()
+  page.hasWork = true
+  page.used[0].refresh.resolve()
+  await renewal
+  assert.deepEqual([page.reloads, page.checks], [0, 1])
+  page.renewOrSignOut()
+  assert.equal(page.renewals.length, 2)
+})
+
+test('createRenewal: work started during the renewal keeps the page and checks the sign-in, and the next refusal renews again', async () => {
+  const page = signingOut()
+  const renewal = page.renewOrSignOut()
+  page.hasWork = true
+  page.renewals[0].resolve({access_token: 't2', id_token: 'i2'})
+  await settle()
+  assert.deepEqual([page.used, page.signedOut, page.lookups.length, page.checks], [[], [], 0, 1])
+  assert.equal(await renewal, undefined)
+  page.renewOrSignOut()
+  assert.equal(page.renewals.length, 2)
+})
+
+test('createRenewal: an ended session signs out, unless work starts during the ID-token lookup', async () => {
+  const ended = signingOut()
+  const signedOut = ended.renewOrSignOut()
+  ended.renewals[0].resolve(null)
+  await settle()
+  ended.lookups[0].resolve()
+  await signedOut
+  assert.deepEqual(ended.signedOut, [{redirectToLogin: true, forced: true}])
+
+  const kept = signingOut()
+  const stays = kept.renewOrSignOut()
+  kept.renewals[0].resolve({access_token: 't2'})
+  await settle()
+  kept.hasWork = true
+  kept.lookups[0].resolve()
+  assert.equal(await stays, undefined)
+  assert.deepEqual([kept.signedOut, kept.checks], [[], 1])
+  kept.renewOrSignOut()
+  assert.equal(kept.renewals.length, 2)
 })
