@@ -176,3 +176,70 @@ export const createSignInWait = ({getToken, getUser, readUser, renew, keepOtherS
     checkSignIn: recover,
   }
 }
+
+/**
+ * Signing out, when the person asks or when a sign-in can't be renewed.
+ * Several requests can be turned down at once: the first one decides, so later
+ * ones can't undo its sign-out. An automatic sign-out passes staysInstead:
+ * called last, after the ID-token lookup, it returns true when the page must
+ * stay after all. One the person asked for has none, and goes ahead even if an
+ * automatic one is under way.
+ *
+ * @param {function} lookUpIdToken  () => Promise; makes sure the ID token is there to sign out with
+ * @param {function} signOut        (redirectToLogin, forced) => the sign-out itself
+ */
+export const createSignOut = ({lookUpIdToken, signOut}) => {
+  let signingOut = null
+  let askedSignOut = null
+  return (redirectToLogin, forced, staysInstead) => {
+    if(!staysInstead)
+      askedSignOut = () => signOut(redirectToLogin, forced)
+    signingOut = signingOut || lookUpIdToken().then(() => {
+      if(askedSignOut)
+        return askedSignOut()
+      if(!staysInstead())
+        return signOut(redirectToLogin, forced)
+      signingOut = null
+      return undefined
+    }).catch(error => {
+      signingOut = null
+      askedSignOut = null
+      throw error
+    })
+    return signingOut
+  }
+}
+
+/**
+ * When the API turns the token down: renew it silently while the Keycloak
+ * session lives on, and sign out only if that fails. The requests turned down
+ * together share one renewal. If the page has work to lose by then, it stays
+ * and waits for the sign-in instead.
+ *
+ * @param {function} renew        () => Promise<the new tokens, or none when the session has ended>
+ * @param {function} keepsPage    () => whether the page has work to lose
+ * @param {function} checkSignIn  () => starts the page's wait for the sign-in
+ * @param {function} signOut      (redirectToLogin, forced, staysInstead) => an automatic sign-out, as createSignOut's
+ * @param {function} useTokens    (tokens, staysInstead) => keeps the new tokens and reloads, unless staysInstead() is true by then
+ */
+export const createRenewal = ({renew, keepsPage, checkSignIn, signOut, useTokens}) => {
+  let renewing = null
+  // Something was started since: the page stays, and waits for the sign-in.
+  const stayForNewWork = () => {
+    if(!keepsPage())
+      return false
+    renewing = null
+    checkSignIn()
+    return true
+  }
+  return () => {
+    renewing = renewing || renew().then(tokens => {
+      if(stayForNewWork())
+        return undefined
+      if(!tokens?.id_token)
+        return signOut(true, true, stayForNewWork)
+      return useTokens(tokens, stayForNewWork)
+    })
+    return renewing
+  }
+}
