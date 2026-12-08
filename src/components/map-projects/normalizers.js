@@ -779,12 +779,18 @@ export const buildRecommendableConceptEntry = ({
 // The whitespace Python's str.strip() removes, which oclapi2's reranker trims
 // names by. JavaScript's trim() differs: it also strips U+FEFF, and keeps
 // U+001C-U+001F and U+0085.
-const PY_SPACE = '[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
-const PY_STRIP = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, 'g')
+const PY_SPACE = '\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0                　'
 
 // A name's text as the reranker compares it: stripped as Python strips it,
-// lower-cased. Blank names give ''.
-const rerankText = (name) => name.replace(PY_STRIP, '').toLowerCase()
+// lower-cased. Blank names give ''. Scanned in from each end, not by a
+// trailing-space regex, which is quadratic on a long run of inner spaces.
+const rerankText = (name) => {
+  let start = 0
+  let end = name.length
+  while (start < end && PY_SPACE.includes(name[start])) start++
+  while (end > start && PY_SPACE.includes(name[end - 1])) end--
+  return name.slice(start, end).toLowerCase()
+}
 
 /**
  * Whether a ConceptDefinition can be sent to the reranker: it has a display

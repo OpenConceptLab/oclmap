@@ -1806,6 +1806,14 @@ test('buildRerankRow: names are trimmed as the server trims them, by Python\'s w
   assert.deepEqual(sent(buildRerankRow({ reference: { code: '140238' }, names }, 'k').names), [{ name: 'Fever' }])
 })
 
+test('buildRerankRow: a name with a long run of inner spaces is trimmed in linear time', () => {
+  const name = `Para${' '.repeat(200000)}cetamol`
+  const started = Date.now()
+  const row = buildRerankRow({ reference: { code: '70116' }, names: [name, ` ${name} `] }, 'k')
+  assert.ok(Date.now() - started < 1000)
+  assert.deepEqual(row.names.map(n => n.name), [name])
+})
+
 test('conceptDefHasUsableName: a display name or a name, given as an object or a non-blank string', () => {
   assert.equal(conceptDefHasUsableName({ display_name: 'Fever' }), true)
   assert.equal(conceptDefHasUsableName({ display_name: '  ', names: [{ name: 'Fever', locale: 'en' }] }), true)
