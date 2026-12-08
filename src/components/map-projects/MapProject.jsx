@@ -3472,7 +3472,8 @@ const MapProject = () => {
     if(algoWithoutKey) {
       setAlert({message: t('map_project.api_token_needed', {name: algoWithoutKey.name || algoWithoutKey.id}), severity: 'warning'})
     } else if(needsSessionLookupToken(lookupConfig, getAPIURL())) {
-      setAlert({message: t('map_project.lookup_token_needed'), severity: 'warning'})
+      // The run doesn't start, so not lookup_token_needed's "lookups go without it".
+      setAlert({message: t('map_project.auto_match_blocked_lookup_token_needed'), severity: 'warning'})
     } else if(!run?.runRows.length) {
       setAlert({message: t('map_project.auto_match_nothing_to_run'), severity: 'warning'})
     } else if(isAnyValidColumn()){
@@ -7159,6 +7160,7 @@ const MapProject = () => {
               eligibleRowIndexes: previewEligibleRowIndexes,
               matchAlgorithmIds,
               aiOnlyRowCounts,
+              lookupTokenNeeded: needsSessionLookupToken(lookupConfig, getAPIURL()),
               onConfigure: onAutoMatchConfigure
             }}
           />

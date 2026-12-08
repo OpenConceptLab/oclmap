@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   getPreviewEligibleRowIndexes, getRowsToProcess, spendsMatchQuota, takeRunRows, clearRunRowStatuses, shouldStopAIStep, createAILimit,
   getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, RERANK_LOOKUP_WAIT_MS, AI_LOOKUP_WAIT_MS, isScispacyWarmingUp, RERANK_MAX_IN_FLIGHT,
-  countAIOnlyRows, getAutoMatchBlocker, getAutoMatchAIDefault, getAutoMatchAIOnOpen, canRunAlgorithm, getBridgeToLoad
+  countAIOnlyRows, getAutoMatchBlocker, getAutoMatchAIDefault, getAutoMatchAIOnOpen, canRunAlgorithm, getAPITokenNeededAlgos, getBridgeToLoad
 } from '../autoMatchRows.js'
 import { createLimiter } from '../../../services/capacity.js'
 
@@ -422,6 +422,40 @@ test('getAutoMatchBlocker: an AI-only run needs a row to analyse', () => {
 
 test('getAutoMatchBlocker: AI rows don\'t matter to a run that retrieves candidates', () => {
   assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, runAI: true, aiRowsToAnalyse: 0 }), null)
+})
+
+test('getAutoMatchBlocker: a run that retrieves candidates waits for the API tokens its algorithms need', () => {
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, apiTokensNeeded: 1 }), 'api_token_needed')
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, runAI: true, apiTokensNeeded: 2 }), 'api_token_needed')
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, apiTokensNeeded: 0 }), null)
+})
+
+test('getAutoMatchBlocker: any run waits for the lookup token, an AI-only run too', () => {
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, lookupTokenNeeded: true }), 'lookup_token_needed')
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 3, runAI: true, aiRowsToAnalyse: 2, lookupTokenNeeded: true }), 'lookup_token_needed')
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, lookupTokenNeeded: false }), null)
+})
+
+test('getAutoMatchBlocker: a missing API token is said before the lookup token; a run that does nothing before either', () => {
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, retrieveCandidates: true, apiTokensNeeded: 1, lookupTokenNeeded: true }), 'api_token_needed')
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 0, hasAlgorithms: true, retrieveCandidates: true, apiTokensNeeded: 1, lookupTokenNeeded: true }), 'no_rows')
+  assert.equal(getAutoMatchBlocker({ rowsInScope: 3, hasAlgorithms: true, lookupTokenNeeded: true }), 'no_step')
+})
+
+test('getAPITokenNeededAlgos: the selected algorithms whose saved API token isn\'t entered this session', () => {
+  const url = 'https://match.example.com/'
+  const needsToken = { id: 'custom-a', type: 'custom', url, has_token: true }
+  const entered = { id: 'custom-b', type: 'custom', url, has_token: true, token: 'T' }
+  const noToken = { id: 'custom-c', type: 'custom', url }
+  const ocl = { id: 'ocl-semantic', type: 'ocl-semantic' }
+  assert.deepEqual(getAPITokenNeededAlgos([ocl, needsToken, entered, noToken], true), [needsToken])
+  assert.deepEqual(getAPITokenNeededAlgos([ocl, entered, noToken], true), [])
+})
+
+test('getAPITokenNeededAlgos: none when the run doesn\'t retrieve candidates', () => {
+  const needsToken = { id: 'custom-a', type: 'custom', url: 'https://match.example.com/', has_token: true }
+  assert.deepEqual(getAPITokenNeededAlgos([needsToken], false), [])
+  assert.deepEqual(getAPITokenNeededAlgos(undefined, true), [])
 })
 
 test('getAutoMatchAIDefault: a run that couldn\'t use the OCL AI Assistant says nothing about the next one', () => {
