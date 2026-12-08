@@ -781,7 +781,8 @@ export const buildRecommendableConceptEntry = ({
  * deduped and capped as in the AI Assistant payload, and a list within the cap
  * keeps all its names, in order (OpenConceptLab/ocl_issues#3106). Retired
  * names are left out first: the reranker skips them, and the trim drops the
- * flag it reads.
+ * flag it reads. A name given as a plain string, as a custom algorithm may
+ * return it, is sent as `{ name }`.
  *
  * Pure.
  */
@@ -790,7 +791,9 @@ export const buildRerankRow = (def, key) => ({
   id: def.id || def.reference?.code,
   url: def.ocl_url,
   display_name: def.display_name,
-  names: Array.isArray(def.names) ? filterAndTrimNames(def.names.filter(n => !n?.retired), []) : def.names,
+  names: Array.isArray(def.names)
+    ? filterAndTrimNames(def.names.map(n => (typeof n === 'string' ? { name: n } : n)).filter(n => !n?.retired), [])
+    : def.names,
   descriptions: def.descriptions,
   source: def.source,
   owner: def.owner
