@@ -98,7 +98,10 @@
     "sign_in_success": "Ingreso exitoso.",
     "sign_in_error": "No se pudo iniciar sesión en este momento.",
     "email_verified_sign_in": "Su correo electrónico ha sido verificado. Inicie sesión para continuar.",
-    "sign_in_to_continue": "Inicie sesión para continuar."
+    "sign_in_to_continue": "Inicie sesión para continuar.",
+    "sign_in_again_title": "Inicie sesión de nuevo para continuar",
+    "sign_in_again_body": "Se ha cerrado su sesión. Mantenga esta pestaña abierta: su trabajo le espera aquí.",
+    "sign_in_again_other_person": "Este navegador tiene iniciada la sesión de {{otherPerson}}. Inicie sesión como {{person}} para continuar."
   },
   "concept": {
     "tab_concept_details": "Detalles del concepto",

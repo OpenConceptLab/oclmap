@@ -7,7 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  isAPIHost, matchToken, lookupToken, joinAPIPath, isOCLAPILookupURL, needsSessionToken, withoutTokens,
+  isAPIHost, sessionTokenFor, matchToken, lookupToken, joinAPIPath, isOCLAPILookupURL, needsSessionToken, withoutTokens,
   isAbsoluteURL, needsSessionLookupToken, withSavedTokenURL, getTokenFlag, tokenInputValue, removeSavedToken,
   withoutLocalKeys, TOKEN_URL_KEY, lookupTokenFor,
 } from '../tokenScope.js'
@@ -145,4 +145,14 @@ test('lookupTokenFor: the configured token goes only to the lookup origin', () =
   const onOCL = {url: '/orgs/X/sources/Y/', token: 'OWN'}
   assert.equal(lookupTokenFor(onOCL, `${API}/orgs/X/sources/Y/concepts/`, API, USER), 'OWN')
   assert.equal(lookupTokenFor({}, `${API}/orgs/X/`, API, USER), USER)
+})
+
+test('sessionTokenFor: only a request with the session\'s token, or the person\'s own one to the API, is the session\'s', () => {
+  const API = 'https://api.example.org'
+  assert.equal(sessionTokenFor(`${API}/concepts/$match/`, null, API), null)
+  assert.equal(sessionTokenFor('https://another-ocl-service.example.org/match', undefined, API), undefined)
+  assert.equal(sessionTokenFor(`${API}/concepts/1/`, 'the-persons-own-token', API), 'the-persons-own-token')
+  assert.equal(sessionTokenFor(`${API}/concepts/1/`, false, API), false)
+  assert.equal(sessionTokenFor('https://algo.example.com/match', 'the-persons-own-token', API), false)
+  assert.equal(sessionTokenFor('https://api.example.org.evil.example.com/', 'the-persons-own-token', API), false)
 })
