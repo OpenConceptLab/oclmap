@@ -774,17 +774,12 @@ export const buildRecommendableConceptEntry = ({
 }
 
 /**
- * Build one row of a `$rerank` request from a ConceptDefinition. `concept_key`
- * is the passthrough the response is matched back by.
- *
- * Names go through `filterAndTrimNames` with no locale filter, so they're
- * deduped and capped as in the AI Assistant payload, and a list within the cap
- * keeps all its names, in order (OpenConceptLab/ocl_issues#3106). Retired
- * names are left out first: the reranker skips them, and the trim drops the
- * flag it reads. A name given as a plain string, as a custom algorithm may
- * return it, is sent as `{ name }`.
- *
- * Pure.
+ * One `$rerank` row from a ConceptDefinition; `concept_key` is the passthrough
+ * the response is matched back by. Names are deduped and capped as for the AI
+ * Assistant but not filtered by locale, so a list within the cap keeps every
+ * name (OpenConceptLab/ocl_issues#3106). Retired ones are left out first, as
+ * the trim drops the flag the reranker skips them by; plain-string names
+ * (custom algorithms) are sent as `{ name }`. Pure.
  */
 export const buildRerankRow = (def, key) => ({
   concept_key: key,
