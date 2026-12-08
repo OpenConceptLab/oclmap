@@ -305,6 +305,8 @@ const MapProject = () => {
   // The limit the current run's AI step met, if any. Each run has its own: a
   // limit can renew or be raised while the project is open.
   const aiLimitRef = React.useRef(createAILimit());
+  // each row's latest AI request, so one that's cancelled can tell whether another has taken the row since
+  const latestAIRequestRef = React.useRef({});
   // What a limit did to the AI step, in a strip until it's closed: above the
   // rows for a run, or a row asked for from the table, and in its panel for a
   // row asked for there ({rowIndex: notice}). Each row it skipped shows it in
@@ -6405,6 +6407,8 @@ const MapProject = () => {
           setAINotice(null)
       }
       markRecommend(0)
+      const aiRequest = {}
+      latestAIRequestRef.current[__index] = aiRequest
       let rowData = prepareRow(__row, true, true)
 
       const requestedModel = getRequestedAIModel()
@@ -6553,12 +6557,13 @@ const MapProject = () => {
       } catch (err) {
         // It waited for a sign-in, and wasn't sent as the run was stopped meanwhile.
         if(err?.cancelled) {
-          markRecommend(getCancelledAIStage({
+          const stage = getCancelledAIStage({
             skipped: aiLimitRef.current.isSkipped(__index),
-            // still the stage this request set when it started
-            owned: rowStageRef.current[__index]?.recommend === 0,
+            owned: latestAIRequestRef.current[__index] === aiRequest,
             analysed: existingAnalyses.length > 0,
-          }))
+          })
+          if(stage !== null)
+            markRecommend(stage)
           return null
         }
         if(handlePreviewLimitError(err, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {
