@@ -98,6 +98,22 @@ export const toProjectOwners = data => {
   }))
 }
 
+// The answer kept for `key` once the ask made at `version` replies (useAnswer):
+// a reply replaces it, and a failed one (null) keeps the last answer, now as
+// the one for `version`.
+export const keepAnswer = (kept, key, version, answer) =>
+  answer || kept.key !== key ? {key, version, answer} : {...kept, version}
+
+// What useAnswer gives for `key` at `version`: undefined while it's being asked.
+// Where null isn't an answer (`nullIsPending`: the owners, whose failed ask
+// leaves null), a null kept from an earlier version is being asked again too,
+// so nothing goes by it until the new reply.
+export const getKeptAnswer = (kept, key, version, nullIsPending = false) => {
+  if(kept.key !== key)
+    return undefined
+  return nullIsPending && kept.answer === null && kept.version !== version ? undefined : kept.answer
+}
+
 // The signed-in person's organizations, as they were when they signed in, and
 // any the answer has that they joined since.
 export const withProjectOwners = (orgs, owners) => {

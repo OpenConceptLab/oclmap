@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import babel from '@babel/core'
 
 const {
-  getOwnerAccessRequest, getProjectOwnersRequest, toOwnerAccess, toProjectOwners, withProjectOwners,
+  getKeptAnswer, getOwnerAccessRequest, getProjectOwnersRequest, keepAnswer, toOwnerAccess, toProjectOwners,
+  withProjectOwners,
 } = await import('../capabilityNote.js')
 const { getProjectUser } = await import('../../map-projects/autoMatchCheck.js')
 
@@ -93,3 +94,27 @@ test('an organization joined since signing in is listed too', () => {
   ])
   assert.deepEqual(withProjectOwners(orgs, undefined), orgs)
 })
+
+test('a failed answer kept from before a new ask counts as not in yet, for the owners', () => {
+  const failed = keepAnswer({key: null, version: undefined, answer: null}, 'en', 'token-1', null)
+  assert.equal(getKeptAnswer(failed, 'en', 'token-1', true), null, 'nothing more to wait for')
+  assert.equal(getKeptAnswer(failed, 'en', 'token-2', true), undefined, 'asked again with the new token')
+  assert.equal(getKeptAnswer(keepAnswer(failed, 'en', 'token-2', null), 'en', 'token-2', true), null,
+    'failed again: the person\'s own limit applies')
+  const owners = {'/orgs/A/': {available: true, reason: null, link: null}}
+  const answered = keepAnswer(failed, 'en', 'token-2', owners)
+  assert.equal(getKeptAnswer(answered, 'en', 'token-2', true), owners)
+  assert.equal(getKeptAnswer(answered, 'en', 'token-3', true), owners, 'an answer stays until the next')
+  assert.equal(getKeptAnswer(keepAnswer(answered, 'en', 'token-3', null), 'en', 'token-3', true), owners,
+    'a failed ask keeps the last answer')
+  assert.equal(getKeptAnswer(answered, 'pt-BR', 'token-2', true), undefined, 'another language is another ask')
+})
+
+test('elsewhere a kept null is an answer, as the owner\'s access gives the person\'s own', () => {
+  const failed = keepAnswer({key: null, version: undefined, answer: null}, '/orgs/A/', '1.0', null)
+  assert.equal(getKeptAnswer(failed, '/orgs/A/', '2.0'), null)
+  const source = readFileSync(new URL('../useCapabilityNote.js', import.meta.url), 'utf8')
+  assert.match(source, /toProjectOwners,\s*version,\s*true\s*\)/, 'only the owners ask for it')
+  assert.doesNotMatch(source, /toOwnerAccess,\s*version,\s*true/)
+})
+
