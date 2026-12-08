@@ -4,13 +4,15 @@ import Property from '../concepts/Property'
 import startCase from 'lodash/startCase'
 import find from 'lodash/find'
 import map from 'lodash/map'
-import { getPropertyLabel, getPropertyValue } from './propertyValue'
+import { getPropertyLabel, getPropertyValue, getSummaryPropertyCodes } from './propertyValue'
 
 
-const ConceptSummaryProperties = ({concept, repoVersion}) => {
+const ConceptSummaryProperties = ({concept, repoVersion, isTargetLoading}) => {
   const getProperties = () => {
-    const summaryProperties = repoVersion?.meta?.display?.concept_summary_properties || []
-    if(summaryProperties?.length > 0) {
+    const summaryProperties = getSummaryPropertyCodes(repoVersion, isTargetLoading)
+    if(summaryProperties === null)
+      return []
+    if(summaryProperties.length > 0) {
       let values = []
       summaryProperties.forEach(code => {
         let property = find(concept?.property, {code: code})
