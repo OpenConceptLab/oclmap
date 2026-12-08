@@ -587,6 +587,7 @@
     "use_lexical_variants_description": "扩展 $match 搜索范围，以在匹配概念名称时包含英语拼写变体（例如 color/colour、leukemia/leukaemia）。",
     "ai_recommendation_failed_retry": "OCL AI 助手推荐失败 — 点击重试",
     "ai_recommendation_running": "OCL AI 助手推荐进行中",
+    "ai_recommendation_skipped_retry": "OCL AI 助手跳过了此行 — 点击重试",
     "repo_url": "仓库 URL",
     "repo_version": "仓库版本",
     "mapping_project": "映射项目"

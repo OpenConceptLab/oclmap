@@ -589,6 +589,7 @@
     "use_lexical_variants_description": "Expandir busca $match para incluir variantes de ortografia em inglês (ex.: color/colour, leukemia/leukaemia) ao corresponder nomes de conceitos.",
     "ai_recommendation_failed_retry": "Recomendação do Assistente de IA do OCL falhou — clique para tentar novamente",
     "ai_recommendation_running": "Recomendação do Assistente de IA do OCL em execução",
+    "ai_recommendation_skipped_retry": "O Assistente de IA do OCL pulou esta linha — clique para tentar novamente",
     "repo_url": "URL do Repo",
     "repo_version": "Versão do Repo",
     "mapping_project": "Projeto de mapeamento"

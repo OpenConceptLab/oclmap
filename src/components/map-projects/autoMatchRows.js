@@ -153,8 +153,40 @@ export const useOffWhileUnavailable = ({open, unavailable, checked, setChecked})
 // user's quota for nothing. A single bad row doesn't stop the step.
 const AI_FAILURES_BEFORE_STOP = 2
 
-export const shouldStopAIStep = ({ quotaExhausted = false, failuresInARow = 0 } = {}) =>
-  quotaExhausted || failuresInARow >= AI_FAILURES_BEFORE_STOP
+export const shouldStopAIStep = ({ failuresInARow = 0 } = {}) => failuresInARow >= AI_FAILURES_BEFORE_STOP
+
+// What a limit does to one Auto Match run's AI step: the rows it makes the AI
+// skip, and the refusal to tell the user about, once, when the step ends. A
+// refusal scoped to its request skips its row, and another may still go
+// through. Any other stops the step, and the rest aren't asked.
+export const createAILimit = () => {
+  const rows = new Set()
+  let refusal = null
+  let refusedRow = null
+  let stopped = false
+  let answeredSince = false
+  return {
+    refuse: (body, rowIndex) => {
+      refusal = body
+      refusedRow = rowIndex
+      rows.add(rowIndex)
+      stopped = stopped || body?.scope !== 'request'
+      answeredSince = false
+    },
+    skip: rowIndex => rows.add(rowIndex),
+    answer: rowIndex => {
+      rows.delete(rowIndex)
+      answeredSince = true
+    },
+    // The refused row to ask for again before telling the user, or null: a row
+    // that went through since used some of what the refusal says is left.
+    // Another refusal costs nothing and has the current count.
+    getRowToAskAgain: () => answeredSince ? refusedRow : null,
+    isStopped: () => stopped,
+    getRefusal: () => rows.size ? refusal : null,
+    getCount: () => rows.size,
+  }
+}
 
 // The same key for every retry of one AI request: the AI Assistant charges a
 // key once, and serves a call that already succeeded again for free.
