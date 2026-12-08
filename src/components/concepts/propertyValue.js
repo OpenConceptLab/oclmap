@@ -19,3 +19,14 @@ export const getPropertyValue = property => {
 // The source's display label wins; `fallback` (e.g. a translated label for
 // concept_class/datatype) comes before the raw code.
 export const getPropertyLabel = (property, fallback) => property?.display || fallback || property?.code
+
+// The property codes a concept's summary shows: the target version's pinned
+// codes, or none to fall back to its class and datatype. Null while the version
+// hasn't loaded, so a summary waits for it instead of showing the fallback
+// (OpenConceptLab/ocl_online#929).
+export const getSummaryPropertyCodes = repoVersion => {
+  if(!repoVersion)
+    return null
+  const codes = repoVersion.meta?.display?.concept_summary_properties
+  return Array.isArray(codes) ? codes : []
+}

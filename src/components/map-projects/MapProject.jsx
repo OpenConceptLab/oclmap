@@ -84,7 +84,7 @@ import { buildPanelPayload } from './openConceptPanel'
 import LoaderDialog from '../common/LoaderDialog'
 import Error403 from '../errors/Error403'
 import { HEADERS, SEMANTIC_SEARCH_HEADERS, ROW_STATES, VIEWS, DECISION_TABS, ROW_STAGES, PROMPTS_KEY_DEFAULT, PROMPTS_ACTION_TYPE_DEFAULT, SCORES_COLOR } from './constants'
-import { updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns } from './columnSuggestions'
+import { updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns, getColumnHeader, toRestoredColumn } from './columnSuggestions'
 import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
@@ -1014,7 +1014,7 @@ const MapProject = () => {
           setAlgosSelected(map(response?.data?.algorithms || [], withSavedTokenURL))
           if (response?.data.columns?.length > 0) {
             // Saved mappings are the user's, so they are never re-suggested.
-            const _columns = response.data.columns.map(col => ({...omit(col, ['hidden', 'auto', 'suggested'])}))
+            const _columns = response.data.columns.map(toRestoredColumn)
             setColumns(_columns)
             setTargetSourcesFromRows(getTargetSourcesFromRows(_columns, data))
             let AIAssistantColVisibility = {}
@@ -1189,9 +1189,8 @@ const MapProject = () => {
     let cols = []
     forEach(columns, (column, idx) => {
       const isValidColumn = isValidColumnValue(column.label)
-      let headerClass = 'header-valid'
-      if(!isValidColumn)
-        headerClass = 'header-invalid'
+      const header = getColumnHeader(column, isValidColumn, Boolean(repoVersion?.version_url))
+      const headerClass = header.mapping ? 'header-valid' : 'header-invalid'
       const isTextColumn = ['name', 'description', 'synonyms'].some(key => `${column.label} ${column.original}`.toLowerCase().includes(key))
       // first column also carries the row state icon
       let widthParams = {minWidth: isTextColumn ? 150 : (parseInt(idx) === 0 ? 100 : 60)}
@@ -1210,7 +1209,7 @@ const MapProject = () => {
         headerName: column.label || column.original,
         headerClassName: headerClass,
         renderHeader: () => {
-          if(isValidColumn) {
+          if(header.mapping) {
             const isFiltered = filterModel.items.some((item) => item.field === column.dataKey && item.value);
             return <div style={{display: 'flex', alignItems: 'flex-start'}}>
                      {
@@ -1219,7 +1218,7 @@ const MapProject = () => {
                      }
                      <div>
                      <div>
-                       <span style={{ flexGrow: 1 }}>{column.original}</span>
+                       <span style={{ flexGrow: 1 }}>{header.name}</span>
                        {
                        isFiltered &&
                            <Tooltip title={t('map_project.clear_filter')}>
@@ -1236,7 +1235,7 @@ const MapProject = () => {
                            </Tooltip>
                        }
                      </div>
-                     <div><Chip color='warning' variant='outlined' size='small' label={column.label} sx={{fontSize: '12px', margin: '2px 0'}} /></div>
+                     <div><Chip color='warning' variant='outlined' size='small' label={header.mapping} sx={{fontSize: '12px', margin: '2px 0'}} /></div>
                      </div>
                    </div>
           }
