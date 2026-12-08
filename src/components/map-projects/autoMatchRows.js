@@ -190,10 +190,11 @@ export const createAILimit = () => {
 }
 
 // The stage a row goes back to when its AI request waited for a sign-in and
-// the run was stopped meanwhile, so it was never sent: none (null) when
-// another request for the row started since (`owned` false), which sets it;
-// else skipped, while the run still counts the row as skipped for a limit, or
-// what it had.
+// the run was stopped meanwhile, so it was never sent: none (null) unless
+// the row is still this request's (`owned`: no other request for it in
+// flight, and none set its stage since), which the others set; else
+// skipped, while the run still counts the row as skipped for a limit, or what
+// it had.
 export const getCancelledAIStage = ({ skipped = false, owned = true, analysed = false } = {}) => {
   if(!owned)
     return null

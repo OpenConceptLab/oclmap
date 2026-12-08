@@ -572,7 +572,7 @@ test('createAILimit: a row stays skipped until it goes through', () => {
 test('getCancelledAIStage: a cancelled request leaves a skipped row skipped, else as it was', () => {
   assert.equal(getCancelledAIStage({ skipped: true, analysed: true }), -5)
   assert.equal(getCancelledAIStage({ skipped: true }), -5)
-  // another request for the row started since: it sets the row, whatever it ends with
+  // another request for the row is in flight or set it since: the row is that one's
   assert.equal(getCancelledAIStage({ skipped: true, owned: false, analysed: true }), null)
   assert.equal(getCancelledAIStage({ owned: false }), null)
   assert.equal(getCancelledAIStage({ analysed: true }), 1)

@@ -305,8 +305,8 @@ const MapProject = () => {
   // The limit the current run's AI step met, if any. Each run has its own: a
   // limit can renew or be raised while the project is open.
   const aiLimitRef = React.useRef(createAILimit());
-  // each row's latest AI request, so one that's cancelled can tell whether another has taken the row since
-  const latestAIRequestRef = React.useRef({});
+  // how many AI requests each row has in flight, so one that's cancelled leaves the row to the others
+  const aiRowRequestsRef = React.useRef({});
   // What a limit did to the AI step, in a strip until it's closed: above the
   // rows for a run, or a row asked for from the table, and in its panel for a
   // row asked for there ({rowIndex: notice}). Each row it skipped shows it in
@@ -6407,8 +6407,6 @@ const MapProject = () => {
           setAINotice(null)
       }
       markRecommend(0)
-      const aiRequest = {}
-      latestAIRequestRef.current[__index] = aiRequest
       let rowData = prepareRow(__row, true, true)
 
       const requestedModel = getRequestedAIModel()
@@ -6480,6 +6478,7 @@ const MapProject = () => {
           singleAICallsOverlappedRef.current = true
         singleAICallsInFlightRef.current += 1
       }
+      aiRowRequestsRef.current[__index] = (aiRowRequestsRef.current[__index] || 0) + 1
       try {
         const response = await retryWithBackoff(
           attempt => service.request('POST', payload, undefined, {headers: {
@@ -6559,7 +6558,8 @@ const MapProject = () => {
         if(err?.cancelled) {
           const stage = getCancelledAIStage({
             skipped: aiLimitRef.current.isSkipped(__index),
-            owned: latestAIRequestRef.current[__index] === aiRequest,
+            // no other request for the row in flight, and none set it since this one began
+            owned: aiRowRequestsRef.current[__index] === 1 && rowStageRef.current[__index]?.recommend === 0,
             analysed: existingAnalyses.length > 0,
           })
           if(stage !== null)
@@ -6578,6 +6578,7 @@ const MapProject = () => {
         setAlert({message: errorMessage, severity: 'error'})
         return -2
       } finally {
+        aiRowRequestsRef.current[__index] -= 1
         // A reply kept for another project than the open one (it was saved
         // while the call was in flight) leaves the open one's to ask for.
         const keptForOpenProject = invokeProjectId === usageProjectIdRef.current
