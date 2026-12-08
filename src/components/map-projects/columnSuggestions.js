@@ -90,6 +90,25 @@ const REQUIRED_COLUMNS = ['Name']
 export const getMissingColumns = (columns, required = REQUIRED_COLUMNS) =>
   required.filter(label => !columns.some(column => column.label?.toLowerCase() === label.toLowerCase()))
 
+// What's missing for a save, in the form's order, as the messages it's refused
+// with. A save needs the version, not the repository's details, so Repository
+// counts only when the version is missing too. Columns count only once there's
+// a file.
+export const getMissingRequired = ({owner, name, file, repo, columns, isVersionMissing}, t) => {
+  const fields = [
+    !owner && t('map_project.project_owner'),
+    !name?.trim() && t('common.name'),
+    !file?.name && t('map_project.upload_file'),
+    isVersionMissing && !repo?.url && t('map_project.repository'),
+    isVersionMissing && t('common.version')
+  ].filter(Boolean)
+  const missingColumns = file?.name ? getMissingColumns(columns) : []
+  return [
+    fields.length && t('map_project.missing_required_field', {count: fields.length, names: fields.join(', ')}),
+    missingColumns.length && t('map_project.missing_required_column_mapping', {names: missingColumns.join(', ')})
+  ].filter(Boolean)
+}
+
 /**
  * Returns a new columns array with one column's mapping changed. A change
  * without a key is a mapping choice: it ends any suggestion, and clearing it
@@ -146,3 +165,27 @@ export const applyTemplateColumns = (columns, templateColumns) => {
     }
   })
 }
+
+/**
+ * What a column's grid header shows: the file's own column name and, when the
+ * column is mapped, its mapping as a chip. A target's properties are known only
+ * once its version loads, so until then a reopened project's property mapping
+ * is shown as it was saved rather than as unrecognised
+ * (OpenConceptLab/ocl_online#929). `isValid` says whether the loaded target
+ * recognises the mapping.
+ */
+export const getColumnHeader = (column, isValid, isTargetLoaded) => {
+  const name = column?.original ?? column?.dataKey ?? column?.label ?? ''
+  const label = column?.label || ''
+  const isPending = !isTargetLoaded && Boolean(label) && label !== name && !column?.unmapped
+  return {name, mapping: (isValid || isPending) ? label : null}
+}
+
+/**
+ * A saved column as the grid uses it. Columns saved before every save kept the
+ * file's own name (`original`) fall back to their `dataKey`, which is that name.
+ */
+export const toRestoredColumn = ({hidden: _hidden, auto: _auto, suggested: _suggested, ...column}) => ({ // eslint-disable-line no-unused-vars
+  ...column,
+  original: column.original ?? column.dataKey
+})

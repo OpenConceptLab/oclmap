@@ -590,6 +590,7 @@
     "use_lexical_variants_description": "扩展 $match 搜索范围，以在匹配概念名称时包含英语拼写变体（例如 color/colour、leukemia/leukaemia）。",
     "ai_recommendation_failed_retry": "OCL AI 助手推荐失败 — 点击重试",
     "ai_recommendation_running": "OCL AI 助手推荐进行中",
+    "ai_recommendation_skipped_retry": "OCL AI 助手跳过了此行 — 点击重试",
     "repo_url": "仓库 URL",
     "repo_version": "仓库版本",
     "mapping_project": "映射项目"
@@ -624,8 +625,7 @@
         "tbv3_match": "搜索将继续可用，但使用 OCL 语义搜索的 $match 已暂停。"
       },
       "projects": {
-        "default": "现有项目保持打开；删除一个项目即可腾出位置创建新项目。",
-        "new_project": "现有项目保持打开；删除一个项目即可腾出位置创建新项目。"
+        "default": "您无法再新建映射项目。"
       },
       "rows": {
         "default": "超出限制的行会保留在项目中，但不会被匹配。",

@@ -593,6 +593,7 @@
     "use_lexical_variants_description": "Expandir busca $match para incluir variantes de ortografia em inglês (ex.: color/colour, leukemia/leukaemia) ao corresponder nomes de conceitos.",
     "ai_recommendation_failed_retry": "Recomendação do Assistente de IA do OCL falhou — clique para tentar novamente",
     "ai_recommendation_running": "Recomendação do Assistente de IA do OCL em execução",
+    "ai_recommendation_skipped_retry": "O Assistente de IA do OCL pulou esta linha — clique para tentar novamente",
     "repo_url": "URL do Repo",
     "repo_version": "Versão do Repo",
     "mapping_project": "Projeto de mapeamento"
@@ -627,8 +628,7 @@
         "tbv3_match": "Busca continuará funcionando, mas $match com Busca Semântica do OCL está pausado."
       },
       "projects": {
-        "default": "Seus projetos existentes permanecem abertos; delete um para liberar um espaço para um novo.",
-        "new_project": "Seus projetos existentes permanecem abertos; delete um para liberar um espaço para um novo."
+        "default": "Você não pode começar outro projeto de mapeamento."
       },
       "rows": {
         "default": "Linhas além do seu limite permanecem no projeto mas não são correspondidas.",

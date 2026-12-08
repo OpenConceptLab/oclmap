@@ -84,12 +84,12 @@ import { buildPanelPayload } from './openConceptPanel'
 import LoaderDialog from '../common/LoaderDialog'
 import Error403 from '../errors/Error403'
 import { HEADERS, SEMANTIC_SEARCH_HEADERS, ROW_STATES, VIEWS, DECISION_TABS, ROW_STAGES, PROMPTS_KEY_DEFAULT, PROMPTS_ACTION_TYPE_DEFAULT, SCORES_COLOR } from './constants'
-import { updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns } from './columnSuggestions'
+import { updateColumnState, resuggestColumns, applyTemplateColumns, getMissingRequired, getColumnHeader, toRestoredColumn } from './columnSuggestions'
 import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
 import DataGridControls from './DataGridControls'
-import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, getBridgeToLoad, spendsMatchQuota, shouldStopAIStep, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
+import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, getBridgeToLoad, spendsMatchQuota, shouldStopAIStep, createAILimit, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
 import { aiOnByDefault, getMaxRunRows, getMapperSettings } from '@openconceptlab/oclmap-extensions'
 import { createAutosaveScheduler, createLatestSender, hasSaveInFlight, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
 import { blockLeaving, continueLeaving, createEditTracker, createRunClosers, getRunLeaveMessageKey, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
@@ -117,10 +117,11 @@ import LimitNotice from '../common/LimitNotice.jsx'
 import { EditLockContext, LockMark, LockTooltip } from '../common/NoticeLock'
 import useResourceNotice from '../common/useResourceNotice'
 import { createReadOnlyLock } from './readOnlyLock'
-import { toLimitRefusal } from '../common/limitNotice.js'
+import { fitsStrip, forRows, toLimitRefusal } from '../common/limitNotice.js'
 import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
 import { getPreviewLimitError, isAIPreviewLimitError, isPreviewLimitError } from './previewLimits'
+import { fetchNewProjectNotice } from '../common/useCapabilityNote'
 import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
 import { getAIAssistantChoices, getModelUsed, getPromptTemplateKey, createLatestRequestGate } from './aiVisibility'
 import { DEFAULT_ENCODER_MODEL } from './rerankerModels'
@@ -168,7 +169,7 @@ const fetchMappedSourcesPage = (url, page) => APIService.new().overrideURL(url).
 }, true)
 
 const MapProject = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { toggles, setAlert: baseSetAlert, setProjectRowSearch } = React.useContext(OperationsContext);
   const user = getCurrentUser()
   const [mapperQuotaCacheVersion, setMapperQuotaCacheVersion] = React.useState(0)
@@ -301,12 +302,16 @@ const MapProject = () => {
   // The row a bridge $match is for, set around the call into the Bridge Match
   // component (see getBridgeMatchService).
   const bridgeCallContextRef = React.useRef(null)
-  // ai_assistant.calls is a one-time allowance (no reset, R2) - once exhausted it
-  // stays exhausted for the rest of the session, so this is never reset per-run.
-  // A refusal scoped to its request skips only its row and never sets it.
-  const aiQuotaExhaustedRef = React.useRef(false);
-  // The current run skipped a row's AI step for a refusal scoped to its request.
-  const aiQuotaSkippedRef = React.useRef(false);
+  // The limit the current run's AI step met, if any. Each run has its own: a
+  // limit can renew or be raised while the project is open.
+  const aiLimitRef = React.useRef(createAILimit());
+  // What a limit did to the AI step, in a strip until it's closed: above the
+  // rows for a run, or a row asked for from the table, and in its panel for a
+  // row asked for there ({rowIndex: notice}). Each row it skipped shows it in
+  // the table.
+  const [aiNotice, setAINotice] = React.useState(null)
+  const [aiRowNotices, setAIRowNotices] = React.useState({})
+  const closeAIRowNotice = index => setAIRowNotices(prev => omit(prev, index))
   // Consecutive rows whose AI step failed for a reason other than quota. Reset
   // at the start of each run's AI step (see shouldStopAIStep).
   const aiFailuresInARowRef = React.useRef(0);
@@ -803,6 +808,12 @@ const MapProject = () => {
   const SCISPACY_API_URL = window.SCISPACY_LOINC_API_URL || process.env.SCISPACY_LOINC_API_URL
   const OCL_ONLINE_API_URL = window.OCL_ONLINE_API_URL || process.env.OCL_ONLINE_API_URL
   const inAIAssistantGroup = Boolean(hasCapability(user, 'users.mapper_ai_assistant') && AI_ASSISTANT_API_URL)
+  // What the checkpoints in autoMatchCheck.js get about the OCL AI Assistant
+  const aiAssistant = {
+    usage: getMapperPreview({projectId: params.projectId}).aiAssistantUsage,
+    projectId: params.projectId,
+    apiURL: getAPIURL(),
+  }
   const isCoreUser = hasAuthGroup(user, 'core_user')
   // Batch size and concurrent requests per algorithm the user can set
   // (ocl_online#274, ocl_issues#2849, ocl_online#517)
@@ -1032,7 +1043,7 @@ const MapProject = () => {
           setAlgosSelected(map(response?.data?.algorithms || [], withSavedTokenURL))
           if (response?.data.columns?.length > 0) {
             // Saved mappings are the user's, so they are never re-suggested.
-            const _columns = response.data.columns.map(col => ({...omit(col, ['hidden', 'auto', 'suggested'])}))
+            const _columns = response.data.columns.map(toRestoredColumn)
             setColumns(_columns)
             setTargetSourcesFromRows(getTargetSourcesFromRows(_columns, data))
             let AIAssistantColVisibility = {}
@@ -1207,9 +1218,8 @@ const MapProject = () => {
     let cols = []
     forEach(columns, (column, idx) => {
       const isValidColumn = isValidColumnValue(column.label)
-      let headerClass = 'header-valid'
-      if(!isValidColumn)
-        headerClass = 'header-invalid'
+      const header = getColumnHeader(column, isValidColumn, Boolean(repoVersion?.version_url))
+      const headerClass = header.mapping ? 'header-valid' : 'header-invalid'
       const isTextColumn = ['name', 'description', 'synonyms'].some(key => `${column.label} ${column.original}`.toLowerCase().includes(key))
       // first column also carries the row state icon
       let widthParams = {minWidth: isTextColumn ? 150 : (parseInt(idx) === 0 ? 100 : 60)}
@@ -1228,7 +1238,7 @@ const MapProject = () => {
         headerName: column.label || column.original,
         headerClassName: headerClass,
         renderHeader: () => {
-          if(isValidColumn) {
+          if(header.mapping) {
             const isFiltered = filterModel.items.some((item) => item.field === column.dataKey && item.value);
             return <div style={{display: 'flex', alignItems: 'flex-start'}}>
                      {
@@ -1237,7 +1247,7 @@ const MapProject = () => {
                      }
                      <div>
                      <div>
-                       <span style={{ flexGrow: 1 }}>{column.original}</span>
+                       <span style={{ flexGrow: 1 }}>{header.name}</span>
                        {
                        isFiltered &&
                            <Tooltip title={t('map_project.clear_filter')}>
@@ -1254,7 +1264,7 @@ const MapProject = () => {
                            </Tooltip>
                        }
                      </div>
-                     <div><Chip color='warning' variant='outlined' size='small' label={column.label} sx={{fontSize: '12px', margin: '2px 0'}} /></div>
+                     <div><Chip color='warning' variant='outlined' size='small' label={header.mapping} sx={{fontSize: '12px', margin: '2px 0'}} /></div>
                      </div>
                    </div>
           }
@@ -1284,7 +1294,9 @@ const MapProject = () => {
       renderCell: params => {
         const targetConcept = getConcept(mapSelected[params.row.__index])
         const aiMeta = AI_ASSISTANT_API_URL ? getRowAIIndicatorMeta(params.row.__index, targetConcept) : null
-        if(targetConcept?.id) {
+        const isAISkipped = aiMeta?.status === -5
+        // A row without a target shows the AI's progress, failure or skip too
+        if(targetConcept?.id || [0, -2, -5].includes(aiMeta?.status)) {
           return (
             <span style={{display: 'flex', alignItems: 'flex-start', gap: '6px', width: '100%'}}>
               {
@@ -1294,10 +1306,10 @@ const MapProject = () => {
                       <CircularProgress size={14} />
                     </span>
                   </Tooltip> :
-                aiMeta?.status === -2 ?
-                  <Tooltip title={t('map_project.ai_recommendation_failed_retry')}>
-                    <IconButton size='small' sx={{padding: '4px', marginTop: '3px'}} onClick={e => { e.stopPropagation(); fetchRecommendation(params.row) }}>
-                      <AssistantIcon color='error' fontSize='small' />
+                (aiMeta?.status === -2 || isAISkipped) ?
+                  <Tooltip title={t(isAISkipped ? 'map_project.ai_recommendation_skipped_retry' : 'map_project.ai_recommendation_failed_retry')}>
+                    <IconButton size='small' sx={{padding: '4px', margin: '3px -4px 0'}} onClick={e => { e.stopPropagation(); fetchRecommendation(params.row) }}>
+                      <AssistantIcon color={isAISkipped ? 'secondary' : 'error'} fontSize='small' />
                     </IconButton>
                   </Tooltip> :
                 aiMeta?.latestAnalysis ?
@@ -1308,9 +1320,12 @@ const MapProject = () => {
                   </Tooltip> :
                 null
               }
-              <span style={{minWidth: 0, flex: 1}}>
-                <Concept key={`${params.row.__index}-${targetConcept.id}`} sx={{padding: 0}} repoVersion={repoVersion} notClickable firstChild concept={withCandidateNames(targetConcept, rowMatchStateRef.current?.[params.row.__index], conceptCacheRef.current)} noScore onCardClick={false} inputLocale={inputLocale} locales={filters.locale || ''} asTarget />
-              </span>
+              {
+                targetConcept?.id &&
+                  <span style={{minWidth: 0, flex: 1}}>
+                    <Concept key={`${params.row.__index}-${targetConcept.id}`} sx={{padding: 0}} repoVersion={repoVersion} isTargetLoading={versionsStatus === 'loading'} notClickable firstChild concept={withCandidateNames(targetConcept, rowMatchStateRef.current?.[params.row.__index], conceptCacheRef.current)} noScore onCardClick={false} inputLocale={inputLocale} locales={filters.locale || ''} asTarget />
+                  </span>
+              }
             </span>
           )
         }
@@ -1795,25 +1810,6 @@ const MapProject = () => {
     })
   }
 
-  // What's missing for a save, in the form's order, as the messages it's
-  // refused with (OpenConceptLab/ocl_online#841). A save needs the version, not
-  // the repository's details, so Repository counts only when the version is
-  // missing too.
-  const getMissingRequired = isVersionMissing => {
-    const fields = compact([
-      !owner && t('map_project.project_owner'),
-      !name?.trim() && t('common.name'),
-      !file?.name && t('map_project.upload_file'),
-      isVersionMissing && !repo?.url && t('map_project.repository'),
-      isVersionMissing && t('common.version')
-    ])
-    const missingColumns = file?.name ? getMissingColumns(columns) : []
-    return compact([
-      fields.length && t('map_project.missing_required_field', {count: fields.length, names: fields.join(', ')}),
-      missingColumns.length && t('map_project.missing_required_column_mapping', {names: missingColumns.join(', ')})
-    ])
-  }
-
   const onSave = (options = {}) => {
     const isAutoSave = options.source === 'auto'
     if(isAutoSave && (!project?.id || readOnlyRef.current))
@@ -1821,7 +1817,7 @@ const MapProject = () => {
     // Only a missing version refuses an autosave, and a saved project keeps its
     // work whatever else its settings lack. A refusal names all that's missing.
     const isVersionMissing = !repoVersion?.version_url || !selectedTargetRepoVersion
-    const errors = getMissingRequired(isVersionMissing)
+    const errors = getMissingRequired({owner, name, file, repo, columns, isVersionMissing}, t)
     if(isVersionMissing || (!isAutoSave && errors.length)) {
       setConfigure(true)
       setShowRequiredErrors(true)
@@ -2103,7 +2099,7 @@ const MapProject = () => {
     readOnlyLockRef.current.applyAnswer(resourceNotice)
   }, [resourceNotice])
 
-  // The strip's height, taken off the table's so the page doesn't scroll.
+  // The strips' height, taken off the table's so the page doesn't scroll.
   const projectNoticeRef = React.useRef(null)
   const [projectNoticeHeight, setProjectNoticeHeight] = React.useState(0)
   React.useLayoutEffect(() => {
@@ -2117,7 +2113,7 @@ const MapProject = () => {
     const observer = new ResizeObserver(update)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [projectNotice])
+  }, [projectNotice, aiNotice])
 
   // ── Waiting out a busy server (ocl_issues#2849) ───────────────────────────
   // The gate for a request's server, shared by every request this tab sends it.
@@ -2335,7 +2331,7 @@ const MapProject = () => {
       algoIds: run.algoIds?.length ? run.algoIds : map(selectedAlgos, 'id'),
       aiOnly: Boolean(run.aiOnly),
       aborted,
-      stoppedForQuota: Boolean(matchQuotaStopRef.current || (run.aiOnly && (aiQuotaExhaustedRef.current || aiQuotaSkippedRef.current))),
+      stoppedForQuota: Boolean(matchQuotaStopRef.current || (run.aiOnly && aiLimitRef.current.getCount() > 0)),
     })
     // The tab is closing: one request, sent before this function yields.
     if(keepalive)
@@ -2617,12 +2613,14 @@ const MapProject = () => {
   }
 
 
-  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows }) => {
+  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows, aiTurnedOff }) => {
     abortRef.current = false;
     matchQuotaStopRef.current = null;
     rerankQuotaStopRef.current = null;
     runPreviewLimitShownRef.current = false;
-    aiQuotaSkippedRef.current = false;
+    aiLimitRef.current = createAILimit();
+    setAINotice(null)
+    setAIRowNotices({})
     const selectedRowIndexes = getSelectedRowIndexes(rows)
     const isAutoMatchUnmappedOnly = autoMatchScope === 'unmapped'
     const isAutoMatchAllIncludingApproved = autoMatchScope === 'allIncludingApproved'
@@ -2832,6 +2830,7 @@ const MapProject = () => {
       action: 'auto_match_started',
       extras: {
         sub_actions: subActions,
+        ...(aiTurnedOff ? {ai_unavailable: true} : {}),
         ...selectedRowsLogExtras,
         ...(inAIAssistantGroup && autoRunAIAnalysis ? {
           ai_assistant: {
@@ -2956,6 +2955,8 @@ const MapProject = () => {
             ...details, ...(rateLimited ? {time: formatClockTime(throttle.retryAt)} : {}),
           }))
         }
+        if(!isRunStopped() && aiLimitRef.current.getRefusal())
+          showAILimit(aiLimitRef.current.getRefusal(), {count: aiLimitRef.current.getCount(), isRun: true})
         if(endOfRunNotices.length)
           setAlert({severity: 'warning', message: endOfRunNotices.join(' ')})
         if(!isRunStopped() && matchQuotaStopRef.current)
@@ -3028,15 +3029,23 @@ const MapProject = () => {
     aiFailuresInARowRef.current = 0
     for (let index = 0; index < _rows.length; index++) {
       if (isStopped()) break;
-      // AI quota exhausted, or the AI service failing row after row: stop calling
-      // the AI step only. Matching itself already finished before this loop
-      // starts, so nothing else aborts.
-      if (shouldStopAIStep({quotaExhausted: aiQuotaExhaustedRef.current, failuresInARow: aiFailuresInARowRef.current})) break;
+      // The AI service failing row after row: stop calling the AI step only.
+      // Matching itself already finished before this loop starts, so nothing
+      // else aborts. After a limit stops the step, fetchRecommendation asks
+      // for no more rows and notes the ones that needed it (aiLimitRef).
+      if (shouldStopAIStep({failuresInARow: aiFailuresInARowRef.current})) break;
 
       // A stopped run moves on; the row's call finishes in the background.
       const result = await untilCancelled(fetchRecommendation(_rows[index], resolvedPromptTemplate, true), isStopped);
       if(outcomes && result.settled && isNumber(result.value))
         outcomes[_rows[index].__index] = result.value
+    }
+    const isOver = isStopped() || shouldStopAIStep({failuresInARow: aiFailuresInARowRef.current})
+    const rowToAskAgain = isOver ? null : aiLimitRef.current.getRowToAskAgain()
+    if(rowToAskAgain !== null) {
+      const result = await untilCancelled(fetchRecommendation(find(_rows, {__index: rowToAskAgain}), resolvedPromptTemplate, true), isStopped);
+      if(outcomes && result.settled && isNumber(result.value))
+        outcomes[rowToAskAgain] = result.value
     }
     if(!isCurrent())
       return
@@ -3447,7 +3456,8 @@ const MapProject = () => {
     }
   }
 
-  const onGetCandidatesSubmit = (event, selectedAlgos) => {
+  // aiTurnedOff: the dialog turned the OCL AI Assistant off, not the user
+  const onGetCandidatesSubmit = (event, selectedAlgos, {aiTurnedOff = false} = {}) => {
     event.stopPropagation()
     event.preventDefault()
     // Not on a read-only project, from a dialog opened before it turned
@@ -3475,7 +3485,7 @@ const MapProject = () => {
       setScispacyCandidatesStartedAt(null)
       setScispacyCandidatesEndedAt(null)
       setLoadingMatches(true)
-      getRowsResults(data, selectedAlgos, run)
+      getRowsResults(data, selectedAlgos, {...run, aiTurnedOff})
     } else {
       setAlert({message: t('map_project.no_valid_columns_for_matching')})
       setTimeout(() => setAlert(false), 10000)
@@ -4329,30 +4339,38 @@ const MapProject = () => {
     }
     return false
   }
+  // Shows a refusal that made the AI skip rows, in a strip: above the rows with
+  // their count, or in its panel for the row asked for there (`panelRow`). A
+  // refusal whose notice doesn't fit a strip, or that has none, opens its
+  // dialog, once a run.
+  const showAILimit = (body, {count = 1, panelRow, isRun = false} = {}) => {
+    const { notice } = toLimitRefusal(body)
+    if(!fitsStrip(notice)) {
+      if(!isRun || !runPreviewLimitShownRef.current)
+        showLimitRefusal(body, 'ai')
+    } else if(isNumber(panelRow))
+      setAIRowNotices(prev => ({...prev, [panelRow]: {...notice, dismissible: true}}))
+    else
+      setAINotice({...forRows(notice, count), dismissible: true})
+  }
+
   // Opens the at-limit dialog for a preview 403. During a bulk run it opens
   // once, and the run stops sending $match (every later request would 403 too);
   // the quota cache is refreshed once when the run ends instead of per row.
+  // A run's AI step tells the user when it ends, with the rows it left.
   const handlePreviewLimitError = (value, rowId, algoId, options = {}) => {
     const response = getPreviewLimitError(value)
     if(!response)
       return false
     const isRun = options.isRun === undefined ? isBulkMatchRunningRef.current : options.isRun
     const stopPhase = options.stopPhase || (isAIPreviewLimitError(response.error_code) ? 'ai' : 'match')
-    // A refusal scoped to its request skips that row: another may still go
-    // through. Any other scope, or none, stops the AI step.
-    const skipsRow = stopPhase === 'ai' && response.scope === 'request'
-    const stopsAIStep = stopPhase === 'ai' && !skipsRow
     setIsLoadingInDecisionView(false)
     if(isNumber(rowId) && !restoreRefreshRowStage(rowId) && algoId)
       markAlgo(rowId, algoId, -2)
-    // A refusal scoped to its request opens no dialog: only its row is
-    // skipped, and a run goes on. A superseded run's late one comes with no
-    // row, and isn't this run's.
-    if(skipsRow) {
-      if(isRun && isNumber(rowId))
-        aiQuotaSkippedRef.current = true
-      else if(!isRun && isNumber(rowId))
-        refreshMapperQuotaCache()
+    if(isRun && stopPhase === 'ai') {
+      // A superseded run's late one comes with no row, and isn't this run's.
+      if(isNumber(rowId))
+        aiLimitRef.current.refuse(response, rowId)
       return true
     }
     if(isRun) {
@@ -4360,18 +4378,15 @@ const MapProject = () => {
         matchQuotaStopRef.current = response.error_code
       if(stopPhase === 'rerank' && !rerankQuotaStopRef.current)
         rerankQuotaStopRef.current = response.error_code
-      if(stopsAIStep)
-        aiQuotaExhaustedRef.current = true
       if(runPreviewLimitShownRef.current)
         return true
       runPreviewLimitShownRef.current = true
-    } else {
-      if(stopsAIStep)
-        aiQuotaExhaustedRef.current = true
-      if(isNumber(rowId))
-        refreshMapperQuotaCache()
-    }
-    showLimitRefusal(response, stopPhase)
+    } else if(isNumber(rowId))
+      refreshMapperQuotaCache()
+    if(stopPhase === 'ai' && isNumber(rowId))
+      showAILimit(response, {panelRow: options.inPanel ? rowId : undefined})
+    else
+      showLimitRefusal(response, stopPhase)
     return true
   }
 
@@ -6332,7 +6347,9 @@ const MapProject = () => {
   const fetchRecommendation = async (_row, resolvedPromptTemplate = null, isBulk = false) => {
     let __row = row;
     let __index = rowIndex;
-    if(isNumber(_row?.__index)){
+    // The open row's panel asks without naming a row
+    const inPanel = !isNumber(_row?.__index)
+    if(!inPanel){
       __row = _row
       __index = _row.__index
     }
@@ -6359,12 +6376,15 @@ const MapProject = () => {
     // single-row clicks always append a new entry to the analysis history.
     const isAutoMatch = Boolean(resolvedPromptTemplate)
     const existingAnalyses = analysis[__index] || []
+    // Once a limit stopped the run's AI step, this only finds out whether the
+    // row needed it.
+    const isLimitStopped = isBulk && aiLimitRef.current.isStopped()
     // After a rerank quota stop, a bulk run reaches this row without rerank
     // having waited for its lookups; wait here so the AI, and the pool
     // fingerprint, see the looked-up concepts. The wait is bounded: a lookup
     // can stay pending for good, and the run then goes ahead without it, and
     // doesn't wait on that lookup again for later rows.
-    if(isBulk && isNumber(__index)) {
+    if(isBulk && isNumber(__index) && !isLimitStopped) {
       await waitForLookups(getPendingRowLookups(rowMatchStateRef.current[__index], inFlightLookupsRef.current), AI_LOOKUP_WAIT_MS, stuckLookupsRef.current, signInWait)
       // The user may have pressed Stop while this row waited.
       if(abortRef.current || isSuperseded())
@@ -6374,8 +6394,17 @@ const MapProject = () => {
     const candidatePoolFingerprint = getCandidatePoolFingerprint(v2?.recommendable_concepts)
     const alreadyAnalyzed = isAutoMatch && hasCurrentAnalysis(existingAnalyses, candidatePoolFingerprint)
     if(isNumber(__index) && repoVersion && !alreadyAnalyzed && (v2?.recommendable_concepts?.length || 0) > 0) {
-      if(!isBulk)
+      if(isLimitStopped) {
+        aiLimitRef.current.skip(__index)
+        markRecommend(-5)
+        return null
+      }
+      if(!isBulk) {
         GAService.recordActionEvent('MapProject', 'ai_assistant_run', undefined, { mode: 'single' })
+        closeAIRowNotice(__index)
+        if(!inPanel)
+          setAINotice(null)
+      }
       markRecommend(0)
       let rowData = prepareRow(__row, true, true)
 
@@ -6475,8 +6504,8 @@ const MapProject = () => {
           }
         )
         let timestamp = moment().toDate()
-        if(handlePreviewLimitError(response, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai'})) {
-          markRecommend(-3)
+        if(handlePreviewLimitError(response, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {
+          markRecommend(-5)
           log({created_at: timestamp, action: 'AIRecommendationLimitReached', extras: {model: requestedModel, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
           return -3
         }
@@ -6492,6 +6521,8 @@ const MapProject = () => {
         markRecommend(1)
         if(!isSuperseded())
           aiFailuresInARowRef.current = 0
+        if(isBulk && !isSuperseded())
+          aiLimitRef.current.answer(__index)
         // The chip follows the usage the reply reports, also during a run; the
         // project keeps the reply without it (OpenConceptLab/ocl_online#641).
         usageKept = keepAIAssistantUsageFromReply(response.data, invokeUsername, invokeProjectId)
@@ -6526,8 +6557,8 @@ const MapProject = () => {
           markRecommend(existingAnalyses.length ? 1 : -1)
           return null
         }
-        if(handlePreviewLimitError(err, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai'})) {
-          markRecommend(-3)
+        if(handlePreviewLimitError(err, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {
+          markRecommend(-5)
           log({created_at: moment().toDate(), action: 'AIRecommendationLimitReached', extras: {model: requestedModel, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
           return -3
         }
@@ -6643,12 +6674,21 @@ const MapProject = () => {
   )
 
 
+  const copyBlockPendingRef = React.useRef(false)
   const onCopyClick = event => {
     event.preventDefault()
     event.stopPropagation()
     const blockReason = getNewProjectBlockReason()
     if(blockReason) {
-      setPreviewLimit({errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason]})
+      // one at a time: a later answer would reopen a dialog already closed
+      if(copyBlockPendingRef.current)
+        return
+      copyBlockPendingRef.current = true
+      fetchNewProjectNotice(blockReason, i18n.language).then(notice => {
+        copyBlockPendingRef.current = false
+        // a refusal shown meanwhile stays
+        setPreviewLimit(shown => shown || {errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason], notice})
+      })
       return
     }
     if(project?.url) {
@@ -6863,9 +6903,12 @@ const MapProject = () => {
           </div>
         </Paper>
         {
-          projectNotice && !isConfigFormInline &&
-            <div ref={projectNoticeRef} className='col-xs-12 padding-0' style={{minWidth: '665px'}}>
-              <LimitNotice size='strip' notice={projectNotice.notice} detail={projectNotice.detail} onDismiss={() => setProjectNotice(null)} />
+          (projectNotice || aiNotice) && !isConfigFormInline &&
+            // As wide as what's visible, not as the rows, which scroll sideways on
+            // a narrow screen
+            <div ref={projectNoticeRef} className='col-xs-12 padding-0' style={{position: 'sticky', left: 0, zIndex: 1}}>
+              {projectNotice && <LimitNotice size='strip' notice={projectNotice.notice} detail={projectNotice.detail} onDismiss={() => setProjectNotice(null)} />}
+              {aiNotice && <LimitNotice size='strip' notice={aiNotice} onDismiss={() => setAINotice(null)} />}
             </div>
         }
         {
@@ -7108,6 +7151,7 @@ const MapProject = () => {
               onRetryTargetReads: retryTargetReads,
               retryTargetReadsWaiting: targetReadsRetryAt > 0,
               inAIAssistantGroup,
+              aiAssistant,
               algosSelected,
               runnableAlgos,
               retrieveCandidates: autoRetrieveCandidates,
@@ -7255,6 +7299,10 @@ const MapProject = () => {
                       row={row}
                       columns={columns}
                     />
+                }
+                {
+                  decisionTab === 'candidates' && isSplitView && aiRowNotices[rowIndex] &&
+                    <LimitNotice size='strip' notice={aiRowNotices[rowIndex]} onDismiss={() => closeAIRowNotice(rowIndex)} sx={{clear: 'both'}} />
                 }
                 {
                   decisionTab === 'candidates' && isSplitView &&
