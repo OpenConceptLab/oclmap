@@ -84,7 +84,7 @@ import { buildPanelPayload } from './openConceptPanel'
 import LoaderDialog from '../common/LoaderDialog'
 import Error403 from '../errors/Error403'
 import { HEADERS, SEMANTIC_SEARCH_HEADERS, ROW_STATES, VIEWS, DECISION_TABS, ROW_STAGES, PROMPTS_KEY_DEFAULT, PROMPTS_ACTION_TYPE_DEFAULT, SCORES_COLOR } from './constants'
-import { updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns } from './columnSuggestions'
+import { updateColumnState, resuggestColumns, applyTemplateColumns, getMissingRequired } from './columnSuggestions'
 import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
@@ -803,6 +803,12 @@ const MapProject = () => {
   const SCISPACY_API_URL = window.SCISPACY_LOINC_API_URL || process.env.SCISPACY_LOINC_API_URL
   const OCL_ONLINE_API_URL = window.OCL_ONLINE_API_URL || process.env.OCL_ONLINE_API_URL
   const inAIAssistantGroup = Boolean(hasCapability(user, 'users.mapper_ai_assistant') && AI_ASSISTANT_API_URL)
+  // What the checkpoints in autoMatchCheck.js get about the OCL AI Assistant
+  const aiAssistant = {
+    usage: getMapperPreview({projectId: params.projectId}).aiAssistantUsage,
+    projectId: params.projectId,
+    apiURL: getAPIURL(),
+  }
   const isCoreUser = hasAuthGroup(user, 'core_user')
   // Batch size and concurrent requests per algorithm the user can set
   // (ocl_online#274, ocl_issues#2849, ocl_online#517)
@@ -1795,25 +1801,6 @@ const MapProject = () => {
     })
   }
 
-  // What's missing for a save, in the form's order, as the messages it's
-  // refused with (OpenConceptLab/ocl_online#841). A save needs the version, not
-  // the repository's details, so Repository counts only when the version is
-  // missing too.
-  const getMissingRequired = isVersionMissing => {
-    const fields = compact([
-      !owner && t('map_project.project_owner'),
-      !name?.trim() && t('common.name'),
-      !file?.name && t('map_project.upload_file'),
-      isVersionMissing && !repo?.url && t('map_project.repository'),
-      isVersionMissing && t('common.version')
-    ])
-    const missingColumns = file?.name ? getMissingColumns(columns) : []
-    return compact([
-      fields.length && t('map_project.missing_required_field', {count: fields.length, names: fields.join(', ')}),
-      missingColumns.length && t('map_project.missing_required_column_mapping', {names: missingColumns.join(', ')})
-    ])
-  }
-
   const onSave = (options = {}) => {
     const isAutoSave = options.source === 'auto'
     if(isAutoSave && (!project?.id || readOnlyRef.current))
@@ -1821,7 +1808,7 @@ const MapProject = () => {
     // Only a missing version refuses an autosave, and a saved project keeps its
     // work whatever else its settings lack. A refusal names all that's missing.
     const isVersionMissing = !repoVersion?.version_url || !selectedTargetRepoVersion
-    const errors = getMissingRequired(isVersionMissing)
+    const errors = getMissingRequired({owner, name, file, repo, columns, isVersionMissing}, t)
     if(isVersionMissing || (!isAutoSave && errors.length)) {
       setConfigure(true)
       setShowRequiredErrors(true)
@@ -2617,7 +2604,7 @@ const MapProject = () => {
   }
 
 
-  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows }) => {
+  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows, aiTurnedOff }) => {
     abortRef.current = false;
     matchQuotaStopRef.current = null;
     rerankQuotaStopRef.current = null;
@@ -2832,6 +2819,7 @@ const MapProject = () => {
       action: 'auto_match_started',
       extras: {
         sub_actions: subActions,
+        ...(aiTurnedOff ? {ai_unavailable: true} : {}),
         ...selectedRowsLogExtras,
         ...(inAIAssistantGroup && autoRunAIAnalysis ? {
           ai_assistant: {
@@ -3447,7 +3435,8 @@ const MapProject = () => {
     }
   }
 
-  const onGetCandidatesSubmit = (event, selectedAlgos) => {
+  // aiTurnedOff: the dialog turned the OCL AI Assistant off, not the user
+  const onGetCandidatesSubmit = (event, selectedAlgos, {aiTurnedOff = false} = {}) => {
     event.stopPropagation()
     event.preventDefault()
     // Not on a read-only project, from a dialog opened before it turned
@@ -3474,7 +3463,7 @@ const MapProject = () => {
       setScispacyCandidatesStartedAt(null)
       setScispacyCandidatesEndedAt(null)
       setLoadingMatches(true)
-      getRowsResults(data, selectedAlgos, run)
+      getRowsResults(data, selectedAlgos, {...run, aiTurnedOff})
     } else {
       setAlert({message: t('map_project.no_valid_columns_for_matching')})
       setTimeout(() => setAlert(false), 10000)
@@ -7107,6 +7096,7 @@ const MapProject = () => {
               onRetryTargetReads: retryTargetReads,
               retryTargetReadsWaiting: targetReadsRetryAt > 0,
               inAIAssistantGroup,
+              aiAssistant,
               algosSelected,
               runnableAlgos,
               retrieveCandidates: autoRetrieveCandidates,
