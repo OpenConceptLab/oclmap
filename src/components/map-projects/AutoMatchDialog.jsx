@@ -22,8 +22,10 @@ import Typography from '@mui/material/Typography';
 
 import DoubleArrowIcon from '@mui/icons-material/DoubleArrow';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
+import KeyIcon from '@mui/icons-material/KeyOutlined';
 
 import map from 'lodash/map'
+import uniq from 'lodash/uniq'
 
 import CloseIconButton from '../common/CloseIconButton'
 import LimitNotice from '../common/LimitNotice.jsx'
@@ -31,7 +33,7 @@ import { normalizeNotice } from '../common/limitNotice.js'
 import TagCountLabel from '../common/TagCountLabel'
 import RepoChip from '../repos/RepoVersionChip'
 import AIAssistantSelectorPanel from './AIAssistantSelectorPanel'
-import { getAutoMatchBlocker, useOffWhileUnavailable } from './autoMatchRows'
+import { getAutoMatchBlocker, getAPITokenNeededAlgos, useOffWhileUnavailable } from './autoMatchRows'
 // A private package can fill this checkpoint in; see autoMatchCheck.js.
 import useAutoMatchCheck from '@openconceptlab/oclmap-extensions'
 
@@ -73,6 +75,7 @@ const AutoMatchDialog = ({
   eligibleRowIndexes,
   matchAlgorithmIds,
   aiOnlyRowCounts,
+  lookupTokenNeeded,
   onConfigure
 }) => {
   const { t } = useTranslation()
@@ -149,24 +152,46 @@ const AutoMatchDialog = ({
     {value: 'allIncludingApproved', disabled: !hasApprovedRows, label: t('map_project.auto_match_scope_all'), count: totalRows}
   ]
 
+  // Selected algorithms that need their API token entered before this run.
+  const apiTokenNeededAlgos = getAPITokenNeededAlgos(runnableAlgos, retrieveCandidates)
+  // Each id once, should two algorithms share one; the count stays the algorithms'.
+  const apiTokenNeededIds = uniq(apiTokenNeededAlgos.map(algo => algo.id))
+
   const blocker = getAutoMatchBlocker({
     rowsInScope: rowsToMatchCount,
     hasAlgorithms,
     retrieveCandidates,
     runAI,
-    aiRowsToAnalyse
+    aiRowsToAnalyse,
+    apiTokensNeeded: apiTokenNeededAlgos.length,
+    lookupTokenNeeded
   })
   const blockerMessages = {
     no_rows: t('map_project.auto_match_blocked_no_rows'),
     no_algorithms: t(inAIAssistantGroup ? 'map_project.auto_match_blocked_no_algorithms_ai_v2' : 'map_project.auto_match_blocked_no_algorithms'),
     no_step: t(inAIAssistantGroup ? 'map_project.auto_match_blocked_no_step_ai_v2' : 'map_project.auto_match_blocked_no_step'),
     no_ai_rows: t('map_project.auto_match_blocked_no_ai_rows'),
+    api_token_needed: t('map_project.auto_match_blocked_api_token_needed', {count: apiTokenNeededAlgos.length, names: apiTokenNeededIds}),
+    lookup_token_needed: t('map_project.auto_match_blocked_lookup_token_needed'),
   }
+  // Every token the run is missing is said at once, so one visit to the
+  // configuration is enough.
+  const blockers = blocker === 'api_token_needed' && lookupTokenNeeded ? [blocker, 'lookup_token_needed'] : (blocker ? [blocker] : [])
+  const isTokenBlocker = key => ['api_token_needed', 'lookup_token_needed'].includes(key)
 
   // What the selection will do, shown by Submit rather than next to each option.
   const notices = []
-  if(blocker)
-    notices.push({key: 'blocker', severity: 'warning', text: blockerMessages[blocker]})
+  blockers.forEach((key, index) => notices.push({
+    key,
+    severity: 'warning',
+    text: blockerMessages[key],
+    // Tokens are entered in the project configuration: one way there, after the last notice.
+    action: isTokenBlocker(key) && index === blockers.length - 1 && onConfigure ?
+      <Button color='inherit' size='small' sx={{textTransform: 'none', whiteSpace: 'nowrap'}} onClick={onConfigure}>
+        {t('map_project.auto_match_configure_algorithms')}
+      </Button> :
+      undefined
+  }))
   if(autoMatchScope === 'all' && readyForReviewRowsCount > 0)
     notices.push({key: 'replaces_proposed', severity: 'info', text: t('map_project.auto_match_notice_replaces_proposed', {count: readyForReviewRowsCount})})
   if(isAllIncludingApproved)
@@ -292,7 +317,12 @@ const AutoMatchDialog = ({
                 <Box sx={{display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '4px 0 0 32px'}}>
                   {
                     runnableAlgos.map(algo => (
-                      <Chip variant='outlined' size='small' color='warning' label={algo.id} key={algo.id} />
+                      apiTokenNeededIds.includes(algo.id) ?
+                        // Focusable, so the tooltip opens from the keyboard too.
+                        <Tooltip key={algo.id} title={t('map_project.auto_match_api_token_needed_tooltip')} describeChild>
+                          <Chip variant='outlined' size='small' color='warning' icon={<KeyIcon />} label={algo.id} tabIndex={0} />
+                        </Tooltip> :
+                        <Chip variant='outlined' size='small' label={algo.id} key={algo.id} />
                     ))
                   }
                 </Box>
@@ -355,6 +385,7 @@ const AutoMatchDialog = ({
                   <Alert
                     key={notice.key}
                     severity={notice.severity}
+                    action={notice.action}
                     sx={{padding: '0 12px', fontSize: '13px', '& .MuiAlert-icon': {padding: '6px 0', marginRight: '8px', fontSize: '20px'}, '& .MuiAlert-message': {padding: '7px 0'}}}
                   >
                     {notice.text}

@@ -1,4 +1,5 @@
 import React from 'react'
+import { needsSessionToken } from '../../services/tokenScope.js'
 
 export const getPreviewEligibleRowIndexes = (rows, preview) => {
   if(!Array.isArray(rows))
@@ -90,13 +91,22 @@ export const countAIOnlyRows = (rowIndexes, analysableRowIndexes) => {
   return { analyse, skip: all.length - analyse }
 }
 
-// Why an Auto Match run would do nothing, or null (ocl_issues#2872).
+// The algorithms a run would send without their API token: a saved one isn't
+// shown, so it's entered again each session. Only a run that retrieves
+// candidates calls them.
+export const getAPITokenNeededAlgos = (algos, retrieveCandidates) =>
+  retrieveCandidates ? (algos || []).filter(needsSessionToken) : []
+
+// Why an Auto Match run would do nothing, or can't start yet, or null
+// (ocl_issues#2872, ocl_issues#3090).
 export const getAutoMatchBlocker = ({
   rowsInScope = 0,
   hasAlgorithms = false,
   retrieveCandidates = false,
   runAI = false,
   aiRowsToAnalyse = 0,
+  apiTokensNeeded = 0,
+  lookupTokenNeeded = false,
 } = {}) => {
   if(!rowsInScope)
     return 'no_rows'
@@ -104,6 +114,11 @@ export const getAutoMatchBlocker = ({
     return hasAlgorithms ? 'no_step' : 'no_algorithms'
   if(!retrieveCandidates && !aiRowsToAnalyse)
     return 'no_ai_rows'
+  if(retrieveCandidates && apiTokensNeeded > 0)
+    return 'api_token_needed'
+  // Every run looks concepts up, an AI-only one too.
+  if(lookupTokenNeeded)
+    return 'lookup_token_needed'
   return null
 }
 
@@ -153,8 +168,52 @@ export const useOffWhileUnavailable = ({open, unavailable, checked, setChecked})
 // user's quota for nothing. A single bad row doesn't stop the step.
 const AI_FAILURES_BEFORE_STOP = 2
 
-export const shouldStopAIStep = ({ quotaExhausted = false, failuresInARow = 0 } = {}) =>
-  quotaExhausted || failuresInARow >= AI_FAILURES_BEFORE_STOP
+export const shouldStopAIStep = ({ failuresInARow = 0 } = {}) => failuresInARow >= AI_FAILURES_BEFORE_STOP
+
+// What a limit does to one Auto Match run's AI step: the rows it makes the AI
+// skip, and the refusal to tell the user about, once, when the step ends. A
+// refusal scoped to its request skips its row, and another may still go
+// through. Any other stops the step, and the rest aren't asked.
+export const createAILimit = () => {
+  const rows = new Set()
+  let refusal = null
+  let refusedRow = null
+  let stopped = false
+  let answeredSince = false
+  return {
+    refuse: (body, rowIndex) => {
+      refusal = body
+      refusedRow = rowIndex
+      rows.add(rowIndex)
+      stopped = stopped || body?.scope !== 'request'
+      answeredSince = false
+    },
+    skip: rowIndex => rows.add(rowIndex),
+    answer: rowIndex => {
+      rows.delete(rowIndex)
+      answeredSince = true
+    },
+    // The refused row to ask for again before telling the user, or null: a row
+    // that went through since used some of what the refusal says is left.
+    // Another refusal costs nothing and has the current count.
+    getRowToAskAgain: () => answeredSince ? refusedRow : null,
+    isSkipped: rowIndex => rows.has(rowIndex),
+    isStopped: () => stopped,
+    getRefusal: () => rows.size ? refusal : null,
+    getCount: () => rows.size,
+  }
+}
+
+// The stage a row goes back to when its AI request was cancelled before it was
+// sent: null if another request now owns the row, -5 if the run still counts it
+// skipped for a limit, else what it had.
+export const getCancelledAIStage = ({ skipped = false, owned = true, analysed = false } = {}) => {
+  if(!owned)
+    return null
+  if(skipped)
+    return -5
+  return analysed ? 1 : -1
+}
 
 // The same key for every retry of one AI request: the AI Assistant charges a
 // key once, and serves a call that already succeeded again for free.

@@ -397,6 +397,8 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
   // then the legacy concept_id/id. The resolved code is matched against
   // ConceptDefinition.reference.code in Concept.jsx for highlighting.
   const isRecommendInProgress = rowStage?.recommend === 0
+  // A call that ended without a result has nothing to show.
+  const isAnalysisOpen = Boolean(openAIAnalysis) && (isRecommendInProgress || analysisCount > 0)
   const prevAnalysisCountRef = React.useRef(0)
   const prevIsInProgressRef = React.useRef(false)
   React.useEffect(() => {
@@ -642,7 +644,7 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
                 onPromptTemplateChange={onPromptTemplateChange}
                 canSelectModel={canSelectAIModel}
                 hasExistingAnalysis={analysisCount > 0}
-                isAnalysisOpen={Boolean(openAIAnalysis)}
+                isAnalysisOpen={isAnalysisOpen}
                 onViewExistingAnalysis={() => setOpenAIAnalysis(true)}
                 disabled={!areAlgoRun}
                 isInProgress={isRecommendInProgress}
@@ -724,7 +726,7 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
                 rightControl={getRightControls()}
                 analysis={analysis}
                 showAnalysis
-                openAnalysis={Boolean(openAIAnalysis)}
+                openAnalysis={isAnalysisOpen}
                 onCloseAnalysis={() => setOpenAIAnalysis(false)}
                 isInProgress={isRecommendInProgress}
                 showAlgo
@@ -825,7 +827,7 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
                     rightControl={getRightControls()}
                     analysis={analysis}
                     showAnalysis
-                    openAnalysis={Boolean(openAIAnalysis)}
+                    openAnalysis={isAnalysisOpen}
                     onCloseAnalysis={() => setOpenAIAnalysis(false)}
                     isInProgress={isRecommendInProgress}
                     showAlgo
@@ -916,7 +918,7 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
                         rightControl: getRightControls(),
                         analysis: analysis,
                         showAnalysis: true,
-                        openAnalysis: Boolean(openAIAnalysis),
+                        openAnalysis: isAnalysisOpen,
                         onCloseAnalysis: () => setOpenAIAnalysis(false),
                         isInProgress: isRecommendInProgress
                       } :

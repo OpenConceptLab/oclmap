@@ -404,6 +404,9 @@
     "auto_match_blocked_no_algorithms": "请配置匹配算法以运行 AutoMatch。",
     "auto_match_blocked_no_step": "请选择获取候选项以运行 AutoMatch。",
     "auto_match_blocked_no_ai_rows": "此范围内没有可供 OCL AI 助手分析的行。",
+    "auto_match_blocked_api_token_needed_other": "{{names, list}} 在本次会话中需要 API 令牌。请在项目配置中输入，或移除该算法。",
+    "auto_match_api_token_needed_tooltip": "本次会话需要其 API 令牌。请在项目配置中重新输入。",
+    "auto_match_blocked_lookup_token_needed": "本次会话需要重新输入查找令牌。请在项目配置的“查找配置”中输入，或在那里移除已保存的令牌。",
     "auto_match_nothing_to_run": "AutoMatch 没有可运行的内容：未选择任何匹配算法，且 OCL AI 助手没有可分析的行。",
     "auto_match_target_repository": "目标存储库：",
     "auto_match_target_repository_loading": "正在加载目标存储库...",
@@ -587,6 +590,7 @@
     "use_lexical_variants_description": "扩展 $match 搜索范围，以在匹配概念名称时包含英语拼写变体（例如 color/colour、leukemia/leukaemia）。",
     "ai_recommendation_failed_retry": "OCL AI 助手推荐失败 — 点击重试",
     "ai_recommendation_running": "OCL AI 助手推荐进行中",
+    "ai_recommendation_skipped_retry": "OCL AI 助手跳过了此行 — 点击重试",
     "repo_url": "仓库 URL",
     "repo_version": "仓库版本",
     "mapping_project": "映射项目"
@@ -621,8 +625,7 @@
         "tbv3_match": "搜索将继续可用，但使用 OCL 语义搜索的 $match 已暂停。"
       },
       "projects": {
-        "default": "现有项目保持打开；删除一个项目即可腾出位置创建新项目。",
-        "new_project": "现有项目保持打开；删除一个项目即可腾出位置创建新项目。"
+        "default": "您无法再新建映射项目。"
       },
       "rows": {
         "default": "超出限制的行会保留在项目中，但不会被匹配。",

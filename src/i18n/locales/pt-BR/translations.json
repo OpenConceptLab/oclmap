@@ -410,6 +410,10 @@
     "auto_match_blocked_no_algorithms": "Configure um algoritmo de correspondência para executar o AutoMatch.",
     "auto_match_blocked_no_step": "Selecione Recuperar Candidatos para executar o AutoMatch.",
     "auto_match_blocked_no_ai_rows": "O Assistente de IA do OCL não tem linhas para analisar neste escopo.",
+    "auto_match_blocked_api_token_needed_one": "{{names, list}} precisa do token de API nesta sessão. Digite-o na configuração do projeto ou remova o algoritmo.",
+    "auto_match_blocked_api_token_needed_other": "{{names, list}} precisam dos tokens de API nesta sessão. Digite-os na configuração do projeto ou remova os algoritmos.",
+    "auto_match_api_token_needed_tooltip": "Precisa do token de API nesta sessão. Digite-o novamente na configuração do projeto.",
+    "auto_match_blocked_lookup_token_needed": "O token de consulta é necessário novamente nesta sessão. Digite-o na configuração do projeto, em Configuração de Busca, ou remova ali o token salvo.",
     "auto_match_nothing_to_run": "O AutoMatch não tinha nada para executar: nenhum algoritmo de correspondência está selecionado e o Assistente de IA do OCL não tem linhas para analisar.",
     "auto_match_target_repository": "Repositório de destino:",
     "auto_match_target_repository_loading": "Carregando o repositório de destino...",
@@ -589,6 +593,7 @@
     "use_lexical_variants_description": "Expandir busca $match para incluir variantes de ortografia em inglês (ex.: color/colour, leukemia/leukaemia) ao corresponder nomes de conceitos.",
     "ai_recommendation_failed_retry": "Recomendação do Assistente de IA do OCL falhou — clique para tentar novamente",
     "ai_recommendation_running": "Recomendação do Assistente de IA do OCL em execução",
+    "ai_recommendation_skipped_retry": "O Assistente de IA do OCL pulou esta linha — clique para tentar novamente",
     "repo_url": "URL do Repo",
     "repo_version": "Versão do Repo",
     "mapping_project": "Projeto de mapeamento"
@@ -623,8 +628,7 @@
         "tbv3_match": "Busca continuará funcionando, mas $match com Busca Semântica do OCL está pausado."
       },
       "projects": {
-        "default": "Seus projetos existentes permanecem abertos; delete um para liberar um espaço para um novo.",
-        "new_project": "Seus projetos existentes permanecem abertos; delete um para liberar um espaço para um novo."
+        "default": "Você não pode começar outro projeto de mapeamento."
       },
       "rows": {
         "default": "Linhas além do seu limite permanecem no projeto mas não são correspondidas.",
