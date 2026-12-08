@@ -17,6 +17,12 @@ export const isAPIHost = (url, apiURL) => {
   return Boolean(origin) && origin === originOf(apiURL)
 }
 
+// The token as signInWait takes it. null and undefined are the session's token,
+// which the caller chose to send. One given for the request is only ever the
+// session's on the API's own host: elsewhere it's `false`, so a renewed sign-in
+// never goes to another service (OpenConceptLab/ocl_issues#3086).
+export const sessionTokenFor = (url, token, apiURL) => token && !isAPIHost(url, apiURL) ? false : token
+
 // A custom algorithm uses only the token provided with it, or none. Any other
 // algorithm returns null, the default: the user's token, to an OCL service.
 export const matchToken = algo =>

@@ -90,6 +90,25 @@ const REQUIRED_COLUMNS = ['Name']
 export const getMissingColumns = (columns, required = REQUIRED_COLUMNS) =>
   required.filter(label => !columns.some(column => column.label?.toLowerCase() === label.toLowerCase()))
 
+// What's missing for a save, in the form's order, as the messages it's refused
+// with. A save needs the version, not the repository's details, so Repository
+// counts only when the version is missing too. Columns count only once there's
+// a file.
+export const getMissingRequired = ({owner, name, file, repo, columns, isVersionMissing}, t) => {
+  const fields = [
+    !owner && t('map_project.project_owner'),
+    !name?.trim() && t('common.name'),
+    !file?.name && t('map_project.upload_file'),
+    isVersionMissing && !repo?.url && t('map_project.repository'),
+    isVersionMissing && t('common.version')
+  ].filter(Boolean)
+  const missingColumns = file?.name ? getMissingColumns(columns) : []
+  return [
+    fields.length && t('map_project.missing_required_field', {count: fields.length, names: fields.join(', ')}),
+    missingColumns.length && t('map_project.missing_required_column_mapping', {names: missingColumns.join(', ')})
+  ].filter(Boolean)
+}
+
 /**
  * Returns a new columns array with one column's mapping changed. A change
  * without a key is a mapping choice: it ends any suggestion, and clearing it
