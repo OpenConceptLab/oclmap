@@ -66,6 +66,7 @@ const AutoMatchDialog = ({
   onSubmit,
   inAIAssistantGroup,
   aiAssistant,
+  user,
   algosSelected,
   runnableAlgos,
   retrieveCandidates: retrieveCandidatesChecked,
@@ -117,7 +118,7 @@ const AutoMatchDialog = ({
   const matchAlgorithmCount = retrieveCandidates ? runnableAlgos.filter(algo => matchAlgorithmIdSet.has(algo.id)).length : 0
   const check = useAutoMatchCheck({
     open, autoMatchScope, rowsToMatchCount, totalRows, retrieveCandidates, matchAlgorithmCount,
-    runAI, isAIOnly, aiRowsToAnalyse, inAIAssistantGroup, aiAssistant
+    runAI, isAIOnly, aiRowsToAnalyse, inAIAssistantGroup, aiAssistant, user
   })
 
   const aiUnavailable = Boolean(check.aiUnavailable)

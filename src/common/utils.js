@@ -1237,8 +1237,9 @@ export const toCamelCase = str => {
 export const hasCapability = (user, capability) => Boolean((user || getCurrentUser())?.permissions?.includes(capability))
 
 // `projectId`: the map project whose OCL AI Assistant report to include.
-export const getMapperPreview = ({projectId} = {}) => {
-  const user = getCurrentUser()
+// `user`: the signed-in person as they are on a map project (capabilityNote.js),
+// else on their own.
+export const getMapperPreview = ({projectId, user = getCurrentUser()} = {}) => {
   const capabilities = user?.capabilities || []
   const toMeter = key => {
     const entry = capabilities.find(c => c.name === key) || {}
@@ -1268,10 +1269,18 @@ export const getMapperPreview = ({projectId} = {}) => {
   }
 }
 
-export const getNewProjectBlockReason = (preview = getMapperPreview()) => {
+// The first of `projectOwners` (components/common/capabilityNote.js) that can
+// own a new project, else null.
+export const getAvailableOwner = owners =>
+  Object.keys(owners || {}).find(url => owners[url].available) || null
+
+// `projectOwners`: which organizations can own a new project of theirs, when
+// the API says (capabilityNote.js). Their own projects don't matter for those.
+export const getNewProjectBlockReason = (preview = getMapperPreview(), projectOwners = null) => {
   if(isAdminUser())
     return null
   if(!preview.hasAccess) return 'access'
+  if(getAvailableOwner(projectOwners)) return null
   const { projects } = preview
   if(projects.limit === null || projects.limit === undefined) return 'projects_not_entitled'
   if(!projects.unlimited && projects.remaining <= 0) return 'projects'

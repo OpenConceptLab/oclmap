@@ -72,7 +72,8 @@ import APIService, { getThrottlingDetails, isTransientNetworkError, retryWithBac
 import { matchToken, lookupTokenFor, needsSessionToken, needsSessionLookupToken, withoutTokens, withSavedTokenURL, withoutLocalKeys, isAbsoluteURL } from '../../services/tokenScope'
 import { buildAttributionHeaders, buildConfigSnapshot, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
 import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
-import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, isLoggedIn, signInWait } from '../../common/utils';
+import { decideNewProjectGate, getOwnersToken } from '../../common/mapProjects'
+import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, getAvailableOwner, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, isLoggedIn, signInWait } from '../../common/utils';
 import { withoutAIAssistantUsage } from '../../common/aiAssistantUsage';
 import { WHITE, SURFACE_COLORS, TEXT_GRAY } from '../../common/colors';
 
@@ -90,7 +91,7 @@ import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
 import DataGridControls from './DataGridControls'
 import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, getBridgeToLoad, spendsMatchQuota, shouldStopAIStep, createAILimit, getCancelledAIStage, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
-import { aiOnByDefault, getMaxRunRows, getMapperSettings } from '@openconceptlab/oclmap-extensions'
+import { aiOnByDefault, getMaxRunRows, getMapperSettings, getProjectUser } from '@openconceptlab/oclmap-extensions'
 import { createAutosaveScheduler, createLatestSender, hasSaveInFlight, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
 import { blockLeaving, continueLeaving, createEditTracker, createRunClosers, getRunLeaveMessageKey, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
 import { editProposed, getColumnsSnapshot } from './unsavedEdits'
@@ -118,6 +119,7 @@ import { EditLockContext, LockMark, LockTooltip } from '../common/NoticeLock'
 import useResourceNotice from '../common/useResourceNotice'
 import { createReadOnlyLock } from './readOnlyLock'
 import { fitsStrip, forRows, toLimitRefusal } from '../common/limitNotice.js'
+import { useOwnerAccess, useProjectOwners } from '../common/useCapabilityNote'
 import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
 import { getPreviewLimitError, isAIPreviewLimitError, isPreviewLimitError } from './previewLimits'
@@ -171,7 +173,7 @@ const fetchMappedSourcesPage = (url, page) => APIService.new().overrideURL(url).
 const MapProject = () => {
   const { t, i18n } = useTranslation();
   const { toggles, setAlert: baseSetAlert, setProjectRowSearch } = React.useContext(OperationsContext);
-  const user = getCurrentUser()
+  const signedInUser = getCurrentUser()
   const [mapperQuotaCacheVersion, setMapperQuotaCacheVersion] = React.useState(0)
   const [, setAIAssistantUsageVersion] = React.useState(0)
   // {usage: false} skips asking the OCL AI Assistant, when its reply already
@@ -215,7 +217,22 @@ const MapProject = () => {
   // project state
   const [project, setProject] = React.useState(null)
   const [name, setName] = React.useState('')
-  const [owner, setOwner] = React.useState(user?.url)
+  const [owner, setOwner] = React.useState(signedInUser?.url)
+  // What the API gives the person on the project's owner, not on their own
+  // account, when it gives anything: `user` is the person as they are on this
+  // project (getProjectUser, OpenConceptLab/ocl_online#654). A saved project goes
+  // by the owner it has.
+  const projectOwnerURL = project?.owner_url || (params.projectId ? `/${params.ownerType}/${params.owner}/` : owner)
+  // asked again with each new count, and each time the AutoMatch dialog opens
+  const [ownerAccessAsked, setOwnerAccessAsked] = React.useState(0)
+  const ownerAccess = useOwnerAccess(projectOwnerURL, `${mapperQuotaCacheVersion}.${ownerAccessAsked}`)
+  const user = getProjectUser({user: signedInUser, ownerAccess, isSaved: Boolean(params.projectId)})
+  const isOwnerPending = ownerAccess === undefined
+  // asked again when a sign-in renewed on this page changes the token, not
+  // while it's briefly empty
+  const ownersTokenRef = React.useRef(null)
+  ownersTokenRef.current = getOwnersToken(ownersTokenRef.current, currentUserToken())
+  const projectOwners = useProjectOwners(ownersTokenRef.current)
   const [description, setDescription] = React.useState('')
   const [file, setFile] = React.useState(false)
   const [data, setData] = React.useState(false)
@@ -361,6 +378,13 @@ const MapProject = () => {
   const [scoreBucketSortBy, setScoreBucketSortBy] = React.useState('desc')
 
   const [matchDialog, setMatchDialog] = React.useState(false)
+  // An organization's counts are shared with its members, so they're asked for
+  // again each time the AutoMatch dialog opens on its project. Only the
+  // organization's: the person's own stay as their tabs keep them.
+  React.useEffect(() => {
+    if(matchDialog && ownerAccess)
+      setOwnerAccessAsked(asked => asked + 1)
+  }, [matchDialog])
   const [autoRetrieveCandidates, setAutoRetrieveCandidates] = React.useState(true)
   const [showItem, setShowItem] = React.useState(false)
   const [autoMatchScope, setAutoMatchScope] = React.useState('unmapped')
@@ -812,7 +836,7 @@ const MapProject = () => {
   const inAIAssistantGroup = Boolean(hasCapability(user, 'users.mapper_ai_assistant') && AI_ASSISTANT_API_URL)
   // What the checkpoints in autoMatchCheck.js get about the OCL AI Assistant
   const aiAssistant = {
-    usage: getMapperPreview({projectId: params.projectId}).aiAssistantUsage,
+    usage: getMapperPreview({projectId: params.projectId, user}).aiAssistantUsage,
     projectId: params.projectId,
     apiURL: getAPIURL(),
   }
@@ -820,7 +844,7 @@ const MapProject = () => {
   // Batch size and concurrent requests per algorithm the user can set
   // (ocl_online#274, ocl_issues#2849, ocl_online#517)
   const requestLimits = getRequestLimits(getMapperSettings(user))
-  const mapperPreview = getMapperPreview()
+  const mapperPreview = getMapperPreview({user})
   // Only staff choose the AI model and prompt template (canSelectAIModel gates
   // both pickers). Users granted it keep the output language; everyone else
   // gets the project's template and its default model.
@@ -958,9 +982,25 @@ const MapProject = () => {
       refreshMapperQuotaCache()
   }, [params.projectId])
 
-  const newProjectBlockReason = (!params.projectId && !project?.id && mapperQuotaCacheVersion > 0)
-    ? getNewProjectBlockReason(getMapperPreview())
-    : null
+  const isCheckedNewProject = !params.projectId && !project?.id && mapperQuotaCacheVersion > 0 && projectOwners !== undefined
+  // decided once per new project: a later count or answer doesn't send the
+  // person away from a draft
+  const admittedNewProjectRef = React.useRef(null)
+  const newProjectGate = decideNewProjectGate({
+    checked: isCheckedNewProject,
+    key: `${location.pathname}${location.search}`,
+    admitted: admittedNewProjectRef.current,
+    getReason: () => getNewProjectBlockReason(getMapperPreview(), projectOwners),
+  })
+  admittedNewProjectRef.current = newProjectGate.admitted
+  const newProjectBlockReason = newProjectGate.reason
+
+  // Someone who can start no more projects of their own starts one in an
+  // organization that can own it.
+  React.useEffect(() => {
+    if(isCheckedNewProject && owner === signedInUser?.url && getNewProjectBlockReason(getMapperPreview()))
+      setOwner(getAvailableOwner(projectOwners) || owner)
+  }, [isCheckedNewProject])
 
   React.useEffect(() => {
     const isDefaultApplied = isRepoDefaultFilterApplied(repoVersion)
@@ -1708,7 +1748,7 @@ const MapProject = () => {
     if(!isResuming) {
       // Preview projects hold the first N rows of the spreadsheet; say so at
       // import instead of surprising the user at Auto Match.
-      const { rowsPerProject } = getMapperPreview()
+      const { rowsPerProject } = mapperPreview
       if(!rowsPerProject.unlimited && isNumber(rowsPerProject.limit) && _data.length > rowsPerProject.limit)
         baseSetAlert({
           severity: 'info',
@@ -3447,8 +3487,12 @@ const MapProject = () => {
   // algorithms the rows the OCL AI Assistant can analyse.
   const getAutoMatchRunRows = (rows, selectedAlgos) => {
     const algos = filter(runnableAlgos, algo => selectedAlgos.includes(algo.id))
-    const scopeRows = getRowsToProcess(rows, rowStatuses, autoMatchScope, getSelectedRowIndexes(rows), getPreviewEligibleRowIndexes(rows, getMapperPreview()))
-    const maxRows = getMaxRunRows({matchAlgorithmCount: filter(algos, algo => spendsMatchQuota(algo, {canBridge})).length})
+    const scopeRows = getRowsToProcess(rows, rowStatuses, autoMatchScope, getSelectedRowIndexes(rows), getPreviewEligibleRowIndexes(rows, mapperPreview))
+    const maxRows = getMaxRunRows({
+      matchAlgorithmCount: filter(algos, algo => spendsMatchQuota(algo, {canBridge})).length,
+      // read again: another tab may have used some since this one last rendered
+      user: getProjectUser({user: getCurrentUser(), ownerAccess, isSaved: Boolean(params.projectId)})
+    })
     const firstRows = takeRunRows(scopeRows, maxRows)
     const isAIOnly = !algos.length && Boolean(inAIAssistantGroup && autoRunAIAnalysis)
     return {
@@ -4089,8 +4133,9 @@ const MapProject = () => {
   }
 
   const previewEligibleRowIndexes = React.useMemo(
-    () => getPreviewEligibleRowIndexes(data, getMapperPreview()),
-    [data, mapperQuotaCacheVersion]
+    // until the owner's answer is in, none is left out: the selection keeps its rows
+    () => isOwnerPending ? null : getPreviewEligibleRowIndexes(data, mapperPreview),
+    [data, mapperQuotaCacheVersion, ownerAccess]
   )
   const previewEligibleRowIndexSet = React.useMemo(
     () => Array.isArray(previewEligibleRowIndexes) ? new Set(previewEligibleRowIndexes.map(id => id?.toString())) : null,
@@ -5922,6 +5967,11 @@ const MapProject = () => {
       return next.length === prev.length ? prev : next
     })
   }, [visibleRowIdKey, isRowPreviewEligible])
+  React.useEffect(() => {
+    // the owner changed to one whose projects don't take the open row
+    if(row && !isRowPreviewEligible(row))
+      onCloseDecisions()
+  }, [isRowPreviewEligible, rowIndex])
   const onDataGridCellClick = (params, event) => {
     if(params.field === '__check__')
       return
@@ -6596,6 +6646,9 @@ const MapProject = () => {
     return [70, 30]
   }
 
+  // only creating one needs the permission
+  const canUseOrgProjects = Boolean(project?.id) || (projectOwners?.[owner]?.available ?? (isOwnerPending || mapperPreview.hasOrgProjects))
+
   const getConfigurationForm = () => (
     <ConfigurationForm
       project={project}
@@ -6642,7 +6695,9 @@ const MapProject = () => {
       canSelectAIModel={canSelectAIModel}
       canSetAIOutputLocale={canSetAIOutputLocale}
       canScispacy={canScispacy}
-      canUseOrgProjects={mapperPreview.hasOrgProjects}
+      projectOwners={projectOwners}
+      canUseOrgProjects={canUseOrgProjects}
+      isOwnerPending={isOwnerPending}
       canUseCustomAlgorithms={mapperPreview.hasCustomAlgorithms}
       scispacyEnabled={scispacyEnabled}
       setAIAssistantColumns={setAIAssistantColumns}
@@ -6675,7 +6730,8 @@ const MapProject = () => {
   const onCopyClick = event => {
     event.preventDefault()
     event.stopPropagation()
-    const blockReason = getNewProjectBlockReason()
+    // until the API's answer is in, the new project's page decides
+    const blockReason = projectOwners === undefined ? null : getNewProjectBlockReason(getMapperPreview(), projectOwners)
     if(blockReason) {
       // one at a time: a later answer would reopen a dialog already closed
       if(copyBlockPendingRef.current)
@@ -6728,7 +6784,7 @@ const MapProject = () => {
         })()
       }
       {
-        loadingProject &&
+        (loadingProject || (isOwnerPending && (params.projectId || data))) &&
           <LoaderDialog open message={t('map_project.loading_project')}/>
       }
       <Snackbar
@@ -6790,7 +6846,7 @@ const MapProject = () => {
                       </span>
                   }
                   <span style={{marginRight: '8px'}}>
-                    <MapperQuotaChip projectId={params.projectId} />
+                    <MapperQuotaChip projectId={params.projectId} user={user} />
                   </span>
                   {
                     scispacyCandidatesStartedAt &&
@@ -7149,6 +7205,7 @@ const MapProject = () => {
               retryTargetReadsWaiting: targetReadsRetryAt > 0,
               inAIAssistantGroup,
               aiAssistant,
+              user,
               algosSelected,
               runnableAlgos,
               retrieveCandidates: autoRetrieveCandidates,

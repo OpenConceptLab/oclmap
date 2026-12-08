@@ -22,7 +22,7 @@ export const WRITE_ACTIONS = ['edit', 'publish', 'delete', 'make_private']
 // oclapi2's refusal of a write to read-only content (OpenConceptLab/ocl_online#424)
 export const READ_ONLY_ERROR_CODE = 'content_read_only'
 
-const text = value => (typeof value === 'string' && value.trim()) ? value : null
+export const text = value => (typeof value === 'string' && value.trim()) ? value : null
 
 // Only an absolute http(s) link is kept
 export const safeURL = value => {
@@ -51,7 +51,7 @@ const toMeter = meter => {
   return compactObject({label, fraction, tone: pick(meter.tone, NOTICE_TONES)})
 }
 
-const toLink = link => {
+export const toLink = link => {
   if(!link || typeof link !== 'object')
     return null
   const label = text(link.label)

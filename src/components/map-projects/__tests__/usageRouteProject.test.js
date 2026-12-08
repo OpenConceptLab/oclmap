@@ -82,3 +82,17 @@ test('the usage read names the route\'s project, as the calls on it do', () => {
   assert.match(source, /projectId: params\.projectId,\s*rowIndex/)
   assert.match(source, /const invokeProjectId = params\.projectId\n/)
 })
+
+test('the organizations that can own a new project are asked again when a sign-in renews the token', () => {
+  // only then: asking again with each new count would ask twice on every page load, and a token briefly empty during
+  // the sign-in asks nothing (getOwnersToken)
+  assert.match(source, /ownersTokenRef\.current = getOwnersToken\(ownersTokenRef\.current, currentUserToken\(\)\)/)
+  assert.match(source, /const projectOwners = useProjectOwners\(ownersTokenRef\.current\)/)
+})
+
+test('the new-project gate decides once per new project', () => {
+  // a later count or owners answer doesn't redirect away from a draft (decideNewProjectGate)
+  assert.match(source, /const newProjectGate = decideNewProjectGate\(\{\s*checked: isCheckedNewProject,/)
+  assert.match(source, /admittedNewProjectRef\.current = newProjectGate\.admitted/)
+  assert.match(source, /const newProjectBlockReason = newProjectGate\.reason/)
+})
