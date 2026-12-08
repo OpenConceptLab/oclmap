@@ -227,7 +227,8 @@ const MapProject = () => {
   const ownerAccess = useOwnerAccess(projectOwnerURL, `${mapperQuotaCacheVersion}.${ownerAccessAsked}`)
   const user = getProjectUser({user: signedInUser, ownerAccess, isSaved: Boolean(params.projectId)})
   const isOwnerPending = ownerAccess === undefined
-  const projectOwners = useProjectOwners()
+  // asked again with each new count, as after a sign-in renewed on this page
+  const projectOwners = useProjectOwners(mapperQuotaCacheVersion)
   const [description, setDescription] = React.useState('')
   const [file, setFile] = React.useState(false)
   const [data, setData] = React.useState(false)

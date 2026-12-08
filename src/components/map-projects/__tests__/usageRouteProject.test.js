@@ -82,3 +82,10 @@ test('the usage read names the route\'s project, as the calls on it do', () => {
   assert.match(source, /projectId: params\.projectId,\s*rowIndex/)
   assert.match(source, /const invokeProjectId = params\.projectId\n/)
 })
+
+test('the organizations that can own a new project are asked again with each capabilities refresh', () => {
+  // a sign-in renewed on this page asks for the capabilities again, and then the owners: one that failed before isn't
+  // left in place, which would hold the person to their own limit
+  assert.match(source, /const projectOwners = useProjectOwners\(mapperQuotaCacheVersion\)/)
+  assert.match(source, /onCapabilities: \(\) => setMapperQuotaCacheVersion\(version => version \+ 1\)/)
+})
