@@ -72,6 +72,7 @@ import APIService, { getThrottlingDetails, isTransientNetworkError, retryWithBac
 import { matchToken, lookupTokenFor, needsSessionToken, needsSessionLookupToken, withoutTokens, withSavedTokenURL, withoutLocalKeys, isAbsoluteURL } from '../../services/tokenScope'
 import { buildAttributionHeaders, buildConfigSnapshot, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
 import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
+import { decideNewProjectGate, getOwnersToken } from '../../common/mapProjects'
 import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, getAvailableOwner, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, isLoggedIn, signInWait } from '../../common/utils';
 import { withoutAIAssistantUsage } from '../../common/aiAssistantUsage';
 import { WHITE, SURFACE_COLORS, TEXT_GRAY } from '../../common/colors';
@@ -227,8 +228,11 @@ const MapProject = () => {
   const ownerAccess = useOwnerAccess(projectOwnerURL, `${mapperQuotaCacheVersion}.${ownerAccessAsked}`)
   const user = getProjectUser({user: signedInUser, ownerAccess, isSaved: Boolean(params.projectId)})
   const isOwnerPending = ownerAccess === undefined
-  // asked again when a sign-in renewed on this page changes the token
-  const projectOwners = useProjectOwners(currentUserToken())
+  // asked again when a sign-in renewed on this page changes the token, not
+  // while it's briefly empty
+  const ownersTokenRef = React.useRef(null)
+  ownersTokenRef.current = getOwnersToken(ownersTokenRef.current, currentUserToken())
+  const projectOwners = useProjectOwners(ownersTokenRef.current)
   const [description, setDescription] = React.useState('')
   const [file, setFile] = React.useState(false)
   const [data, setData] = React.useState(false)
@@ -979,7 +983,17 @@ const MapProject = () => {
   }, [params.projectId])
 
   const isCheckedNewProject = !params.projectId && !project?.id && mapperQuotaCacheVersion > 0 && projectOwners !== undefined
-  const newProjectBlockReason = isCheckedNewProject ? getNewProjectBlockReason(getMapperPreview(), projectOwners) : null
+  // decided once per new project: a later count or answer doesn't send the
+  // person away from a draft
+  const admittedNewProjectRef = React.useRef(null)
+  const newProjectGate = decideNewProjectGate({
+    checked: isCheckedNewProject,
+    key: `${location.pathname}${location.search}`,
+    admitted: admittedNewProjectRef.current,
+    getReason: () => getNewProjectBlockReason(getMapperPreview(), projectOwners),
+  })
+  admittedNewProjectRef.current = newProjectGate.admitted
+  const newProjectBlockReason = newProjectGate.reason
 
   // Someone who can start no more projects of their own starts one in an
   // organization that can own it.
