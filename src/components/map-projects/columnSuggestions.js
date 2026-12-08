@@ -16,15 +16,29 @@
 
 const CODE_TOKENS = ['code', 'codes', 'id', 'ids', 'uuid', 'identifier']
 
+// These say what the row is only as the header's last word, and not beside "of",
+// "at", "for" or a code word: "Primary diagnosis" holds names, "Diagnosis code"
+// and "Age at diagnosis" don't (OpenConceptLab/ocl_online#841).
+const CLINICAL_TOKENS = [
+  'diagnosis', 'diagnoses', 'condition', 'conditions', 'procedure', 'procedures',
+  'drug', 'drugs', 'medication', 'medications'
+]
+
 const SUGGESTION_RULES = [
-  {label: 'Name', tokens: ['name', 'term', 'test', 'description']},
+  {label: 'Name', tokens: ['name', 'term', 'test', 'description', ...CLINICAL_TOKENS]},
   {label: 'Synonyms', tokens: ['synonym', 'synonyms']},
   {label: 'Property: SYSTEM', tokens: ['specimen', 'system', 'sample']},
 ]
 
 const tokenize = header => String(header || '').toLowerCase().split(/[\s_-]+/).filter(Boolean)
 
+const dropDescribingWords = tokens => {
+  const namesRow = !tokens.join('/').split('/').some(word => ['of', 'at', 'for', ...CODE_TOKENS].includes(word))
+  return tokens.filter((token, idx) => !CLINICAL_TOKENS.includes(token) || (namesRow && idx === tokens.length - 1))
+}
+
 export const isCodeLikeHeader = header => tokenize(header).some(token => CODE_TOKENS.includes(token))
+const isDateHeader = header => /(^|[^a-z])date(s|time)?([^a-z]|$)/i.test(header || '')
 
 /**
  * Returns one suggested label per header, aligned with `headers`, or null
@@ -48,16 +62,16 @@ export const suggestColumnLabels = (headers, validColumns, reserved = []) => {
 
   const matches = headers.map((header, idx) => {
     const alreadyRecognised = String(header || '').toLowerCase().includes('class')
-    if(isExact(header) || alreadyRecognised || isCodeLikeHeader(header))
+    if(isExact(header) || alreadyRecognised || isCodeLikeHeader(header) || isDateHeader(header))
       return null
 
-    const tokens = tokenize(header)
+    const tokens = dropDescribingWords(tokenize(header))
     const rule = SUGGESTION_RULES.find(rule => tokens.some(token => rule.tokens.includes(token)))
     return rule ? {idx, rule, rank: rule.tokens.findIndex(token => tokens.includes(token))} : null
   })
 
   // A field goes to the column with its strongest word ("name" before "test"),
-  // then the first such column, so "Test Name" wins over an earlier "Test Date".
+  // then the first such column, so "Test Name" wins over an earlier "Test".
   const suggestions = headers.map(() => null)
   matches.filter(Boolean).sort((a, b) => a.rank - b.rank || a.idx - b.idx).forEach(({idx, rule}) => {
     const target = findValid(rule.label)
@@ -67,6 +81,32 @@ export const suggestColumnLabels = (headers, validColumns, reserved = []) => {
     }
   })
   return suggestions
+}
+
+// The fields that need a column before someone can save a project's settings:
+// AutoMatch compares names (OpenConceptLab/ocl_online#841).
+const REQUIRED_COLUMNS = ['Name']
+
+export const getMissingColumns = (columns, required = REQUIRED_COLUMNS) =>
+  required.filter(label => !columns.some(column => column.label?.toLowerCase() === label.toLowerCase()))
+
+// What's missing for a save, in the form's order, as the messages it's refused
+// with. A save needs the version, not the repository's details, so Repository
+// counts only when the version is missing too. Columns count only once there's
+// a file.
+export const getMissingRequired = ({owner, name, file, repo, columns, isVersionMissing}, t) => {
+  const fields = [
+    !owner && t('map_project.project_owner'),
+    !name?.trim() && t('common.name'),
+    !file?.name && t('map_project.upload_file'),
+    isVersionMissing && !repo?.url && t('map_project.repository'),
+    isVersionMissing && t('common.version')
+  ].filter(Boolean)
+  const missingColumns = file?.name ? getMissingColumns(columns) : []
+  return [
+    fields.length && t('map_project.missing_required_field', {count: fields.length, names: fields.join(', ')}),
+    missingColumns.length && t('map_project.missing_required_column_mapping', {names: missingColumns.join(', ')})
+  ].filter(Boolean)
 }
 
 /**

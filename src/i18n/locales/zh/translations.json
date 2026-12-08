@@ -98,7 +98,10 @@
     "sign_in_success": "已成功登录。",
     "sign_in_error": "当前无法登录。",
     "email_verified_sign_in": "您的电子邮件已验证。请登录以继续。",
-    "sign_in_to_continue": "请登录以继续。"
+    "sign_in_to_continue": "请登录以继续。",
+    "sign_in_again_title": "请重新登录以继续",
+    "sign_in_again_body": "您已登出。请保持此标签页打开：您的工作仍保留在这里。",
+    "sign_in_again_other_person": "此浏览器当前以 {{otherPerson}} 的身份登录。请以 {{person}} 的身份登录以继续。"
   },
   "custom_attributes": {
     "label": "自定义属性",
@@ -270,6 +273,8 @@
     "field_configuration": "字段配置",
     "field_configuration_description": "将输入数据中的字段与匹配算法能够理解的字段关联。将包含概念代码或映射的输入字段分配给特定存储库。<0>了解更多</0>",
     "column_suggested": "根据列名建议。如有误请更改。",
+    "missing_required_field_other": "缺少必填字段：{{names}}。",
+    "missing_required_column_mapping": "缺少必需的列映射：{{names}}。",
     "input_column": "输入列",
     "mapped_field": "映射字段",
     "field": "字段",
@@ -321,7 +326,7 @@
     "preview_quota_projects": "项目",
     "preview_quota_rows": "每个项目的行数",
     "preview_quota_rows_cap": "每个项目的前 {{limit}} 行",
-    "preview_quota_match_operations": "已匹配行数",
+    "preview_quota_match_operations": "匹配操作",
     "preview_quota_ai_calls": "OCL AI 助手调用",
     "preview_quota_ai_tokens": "OCL AI 助手 Token",
     "preview_quota_used_of_limit": "已用 {{used}} / {{limit}}",

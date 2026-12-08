@@ -1,3 +1,5 @@
+import React from 'react'
+
 export const getPreviewEligibleRowIndexes = (rows, preview) => {
   if(!Array.isArray(rows))
     return []
@@ -53,6 +55,14 @@ export const canRunAlgorithm = (algo, { canBridge = false, canScispacy = false }
   if(algo?.type === 'ocl-scispacy')
     return Boolean(canScispacy)
   return ['custom', 'ocl-search', 'ocl-semantic'].includes(algo?.type)
+}
+
+// The bridge to load: the project's own, if this user is still offered it, or,
+// in a project without one, the first they could add.
+export const getBridgeToLoad = (projectBridge, offeredAlgos) => {
+  if(projectBridge)
+    return offeredAlgos?.some(algo => algo?.id === projectBridge.id) ? projectBridge : undefined
+  return offeredAlgos?.find(algo => ['ocl-bridge', 'ocl-ciel-bridge'].includes(algo?.type))
 }
 
 // The rows a run includes: the first maxRows of them, or all of them when
@@ -115,6 +125,26 @@ export const getAutoMatchAIOnOpen = ({ current = false, applied = false, logsLoa
   const useDefault = logsLoaded && !applied
   const runAI = useDefault ? getAutoMatchAIDefault(projectLogs, true) : Boolean(current)
   return {runAI: Boolean(aiOnByDefault) && runAI, applied: applied || useDefault}
+}
+
+// Keeps a box off while what it turns on is unavailable, and puts it back as
+// the user left it once that's available again. Before paint, so it never
+// shows ticked while it's unavailable. Returns a function that says whether
+// it's off for that reason now, and not by the user's choice.
+export const useOffWhileUnavailable = ({open, unavailable, checked, setChecked}) => {
+  const wasCheckedRef = React.useRef(false)
+  React.useLayoutEffect(() => {
+    if(!open)
+      return
+    if(unavailable && checked) {
+      wasCheckedRef.current = true
+      setChecked(false)
+    } else if(!unavailable && wasCheckedRef.current) {
+      wasCheckedRef.current = false
+      setChecked(true)
+    }
+  }, [open, unavailable, checked])
+  return () => wasCheckedRef.current
 }
 
 // How many consecutive rows may fail, for a reason other than AI quota, before
@@ -221,21 +251,37 @@ export const RERANK_LOOKUP_WAIT_MS = 60000
 // first. A lookup can stay pending for good (APIService.post answers a 429 with
 // a promise that never settles), and a run must not wait on it forever. Pass a
 // WeakSet as stuck to remember lookups that timed out, so later rows sharing
-// them don't each wait the full timeout again.
-export const waitForLookups = (lookups, ms, stuck) => {
+// them don't each wait the full timeout again. pause (signInWait): while the
+// page waits for a sign-in no lookup can settle, so that time doesn't count.
+export const waitForLookups = (lookups, ms, stuck, pause = {ready: () => Promise.resolve(), countWaits: () => 0, isWaiting: () => false}) => {
   const waiting = (lookups || []).filter(lookup => !stuck?.has(lookup))
   if(!waiting.length)
     return Promise.resolve(true)
   const pending = new Set(waiting)
   let timer
+  let done = false
   const timeout = new Promise(resolve => {
-    timer = setTimeout(() => {
-      pending.forEach(lookup => stuck?.add(lookup))
-      resolve(false)
-    }, ms)
+    const start = () => pause.ready().then(() => {
+      if(done)
+        return undefined
+      if(pause.isWaiting())
+        return start()
+      const waits = pause.countWaits()
+      timer = setTimeout(() => {
+        if(pause.isWaiting() || pause.countWaits() !== waits)
+          return start()
+        pending.forEach(lookup => stuck?.add(lookup))
+        return resolve(false)
+      }, ms)
+      return undefined
+    })
+    start()
   })
   const settled = Promise.all(waiting.map(lookup =>
     Promise.resolve(lookup).catch(() => null).finally(() => pending.delete(lookup))
   )).then(() => true)
-  return Promise.race([settled, timeout]).finally(() => clearTimeout(timer))
+  return Promise.race([settled, timeout]).finally(() => {
+    done = true
+    clearTimeout(timer)
+  })
 }

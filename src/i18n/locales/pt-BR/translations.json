@@ -98,7 +98,10 @@
     "sign_in_success": "Entrada realizada com sucesso.",
     "sign_in_error": "Não foi possível entrar no momento.",
     "email_verified_sign_in": "Seu e-mail foi verificado. Entre para continuar.",
-    "sign_in_to_continue": "Entre para continuar."
+    "sign_in_to_continue": "Entre para continuar.",
+    "sign_in_again_title": "Entre novamente para continuar",
+    "sign_in_again_body": "Sua sessão foi encerrada. Mantenha esta aba aberta: seu trabalho está esperando aqui.",
+    "sign_in_again_other_person": "Este navegador está conectado como {{otherPerson}}. Entre como {{person}} para continuar."
   },
   "custom_attributes": {
     "label": "Atributos personalizados",
@@ -277,6 +280,9 @@
     "field_configuration": "Configuração de Campo",
     "field_configuration_description": "Associe campos nos dados de entrada a campos que os algoritmos de mapeamento são capazes de entender. Atribua campos de entrada que contenham códigos de conceito ou mapeamentos a repositórios específicos. <0>Saiba mais</0>",
     "column_suggested": "Sugerido pelo nome da coluna. Altere se estiver errado.",
+    "missing_required_field_one": "Falta um campo obrigatório: {{names}}.",
+    "missing_required_field_other": "Faltam campos obrigatórios: {{names}}.",
+    "missing_required_column_mapping": "Falta um mapeamento de coluna obrigatório: {{names}}.",
     "input_column": "Coluna de Entrada",
     "mapped_field": "Campo Mapeado",
     "field": "Campo",
@@ -328,7 +334,7 @@
     "preview_quota_projects": "Projetos",
     "preview_quota_rows": "Linhas por projeto",
     "preview_quota_rows_cap": "primeiras {{limit}} linhas de cada projeto",
-    "preview_quota_match_operations": "Linhas correspondidas",
+    "preview_quota_match_operations": "Operações de correspondência",
     "preview_quota_ai_calls": "Chamadas do Assistente de IA do OCL",
     "preview_quota_ai_tokens": "Tokens do Assistente de IA do OCL",
     "preview_quota_used_of_limit": "{{used}} de {{limit}} usado(s)",

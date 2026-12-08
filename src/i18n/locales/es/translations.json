@@ -98,7 +98,10 @@
     "sign_in_success": "Ingreso exitoso.",
     "sign_in_error": "No se pudo iniciar sesión en este momento.",
     "email_verified_sign_in": "Su correo electrónico ha sido verificado. Inicie sesión para continuar.",
-    "sign_in_to_continue": "Inicie sesión para continuar."
+    "sign_in_to_continue": "Inicie sesión para continuar.",
+    "sign_in_again_title": "Inicie sesión de nuevo para continuar",
+    "sign_in_again_body": "Se ha cerrado su sesión. Mantenga esta pestaña abierta: su trabajo le espera aquí.",
+    "sign_in_again_other_person": "Este navegador tiene iniciada la sesión de {{otherPerson}}. Inicie sesión como {{person}} para continuar."
   },
   "concept": {
     "tab_concept_details": "Detalles del concepto",
@@ -258,6 +261,9 @@
     "field_configuration": "Configuración de Campo",
     "field_configuration_description": "Asocie campos en los datos de entrada con campos que los algoritmos de coincidencia puedan entender. Asigne campos de entrada que contengan códigos de concepto o mapeos a repositorios específicos. <0>Aprenda más</0>",
     "column_suggested": "Sugerido a partir del nombre de la columna. Cámbielo si es incorrecto.",
+    "missing_required_field_one": "Falta un campo obligatorio: {{names}}.",
+    "missing_required_field_other": "Faltan campos obligatorios: {{names}}.",
+    "missing_required_column_mapping": "Falta una asignación de columna obligatoria: {{names}}.",
     "input_column": "Columna de Entrada",
     "mapped_field": "Campo Mapeado",
     "field": "Campo",
@@ -309,7 +315,7 @@
     "preview_quota_projects": "Proyectos",
     "preview_quota_rows": "Filas por proyecto",
     "preview_quota_rows_cap": "primeras {{limit}} filas de cada proyecto",
-    "preview_quota_match_operations": "Filas emparejadas",
+    "preview_quota_match_operations": "Operaciones de coincidencia",
     "preview_quota_ai_calls": "Llamadas al asistente de IA de OCL",
     "preview_quota_ai_tokens": "Tokens del asistente de IA de OCL",
     "preview_quota_used_of_limit": "{{used}} de {{limit}} usados",

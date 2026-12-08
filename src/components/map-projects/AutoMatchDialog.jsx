@@ -31,8 +31,7 @@ import { normalizeNotice } from '../common/limitNotice.js'
 import TagCountLabel from '../common/TagCountLabel'
 import RepoChip from '../repos/RepoVersionChip'
 import AIAssistantSelectorPanel from './AIAssistantSelectorPanel'
-import { getAutoMatchBlocker } from './autoMatchRows'
-import useOffWhileUnavailable from './useOffWhileUnavailable'
+import { getAutoMatchBlocker, useOffWhileUnavailable } from './autoMatchRows'
 // A private package can fill this checkpoint in; see autoMatchCheck.js.
 import useAutoMatchCheck from '@openconceptlab/oclmap-extensions'
 

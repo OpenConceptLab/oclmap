@@ -151,6 +151,8 @@ export const buildSSOLogoutURL = (apiURL, idToken, redirectURL) => {
 const FORCED_SIGN_OUT_KEY = 'forced_sign_out'
 const SILENT_RENEWAL_KEY = 'silent_renewal_at'
 export const FORCED_SIGN_OUT_WINDOW_MS = 10 * 60 * 1000
+const PERSON_SWITCH_KEY = 'person_switch_at'
+const PERSON_SWITCH_WINDOW_MS = 60 * 1000
 
 const readSession = key => {
   try {
@@ -199,6 +201,20 @@ export const settleForcedSignOut = () => {
   const record = readSession(FORCED_SIGN_OUT_KEY)
   if(record?.resume)
     writeSession(FORCED_SIGN_OUT_KEY, { ...record, resume: false })
+}
+
+// The button that signs someone else out so that the page's own person can sign in (SignInAgainDialog) does it in a
+// new tab. Only the button may: an address alone could sign people out from any link. It's a person's choice, so an
+// earlier forced sign-out doesn't keep that tab from going on to the sign-in.
+export const allowPersonSwitch = (now = Date.now()) => localStorage.setItem(PERSON_SWITCH_KEY, now)
+
+export const takePersonSwitch = (now = Date.now()) => {
+  const at = Number(localStorage.getItem(PERSON_SWITCH_KEY))
+  localStorage.removeItem(PERSON_SWITCH_KEY)
+  if(!at || now - at >= PERSON_SWITCH_WINDOW_MS)
+    return false
+  writeSession(FORCED_SIGN_OUT_KEY, null)
+  return true
 }
 
 // A token the API turns down may only have expired while the Keycloak session lives on: renew it without a
