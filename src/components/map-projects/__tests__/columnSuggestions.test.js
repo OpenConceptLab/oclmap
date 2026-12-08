@@ -6,8 +6,10 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import i18next from 'i18next'
 
-import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns } from '../columnSuggestions.js'
+import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns, getMissingRequired } from '../columnSuggestions.js'
 
 const BASE = [
   {label: 'ID'},
@@ -226,4 +228,49 @@ test('getMissingColumns: a save needs a column mapped to Name', () => {
 test('getMissingColumns: any other column can be required too', () => {
   const columns = upload(['Local Code', 'Diagnosis'])
   assert.deepEqual(getMissingColumns(columns, ['Name', 'Synonyms', 'Property: SYSTEM']), ['Synonyms', 'Property: SYSTEM'])
+})
+
+const translator = async locale => {
+  const catalog = JSON.parse(readFileSync(new URL(`../../../i18n/locales/${locale}/translations.json`, import.meta.url), 'utf8'))
+  const i18n = i18next.createInstance()
+  await i18n.init({lng: locale, resources: {[locale]: {translations: catalog}}, ns: ['translations'], defaultNS: 'translations', interpolation: {escapeValue: false}})
+  return i18n.t
+}
+
+// A form with everything a save needs.
+const READY = {owner: 'sam', name: 'Clinic diagnoses', file: {name: 'diagnoses.csv'}, repo: {url: '/orgs/WHO/sources/ICD-11-WHO/'}, columns: upload(['Diagnosis']), isVersionMissing: false}
+
+test('getMissingRequired: one message names every missing field, in the form\'s order', async () => {
+  const t = await translator('en')
+  const missing = changes => getMissingRequired({...READY, ...changes}, t)
+  assert.deepEqual(missing({}), [])
+  assert.deepEqual(missing({file: null}), ['Missing required field: Upload file.'])
+  assert.deepEqual(missing({name: '', file: null, repo: null, isVersionMissing: true}), ['Missing required fields: Name, Upload file, Repository, Version.'])
+  assert.deepEqual(missing({owner: null, name: '  '}), ['Missing required fields: Project Owner, Name.'])
+})
+
+test('getMissingRequired: Repository counts only when the version is missing too', async () => {
+  const t = await translator('en')
+  assert.deepEqual(getMissingRequired({...READY, repo: null}, t), [])
+  assert.deepEqual(getMissingRequired({...READY, isVersionMissing: true}, t), ['Missing required field: Version.'])
+  assert.deepEqual(getMissingRequired({...READY, repo: null, isVersionMissing: true}, t), ['Missing required fields: Repository, Version.'])
+})
+
+test('getMissingRequired: a missing column mapping has its own sentence, once there is a file', async () => {
+  const t = await translator('en')
+  const codesOnly = upload(['Local Code'])
+  assert.deepEqual(getMissingRequired({...READY, columns: codesOnly}, t), ['Missing required column mapping: Name.'])
+  assert.deepEqual(getMissingRequired({...READY, columns: codesOnly, isVersionMissing: true}, t), ['Missing required field: Version.', 'Missing required column mapping: Name.'])
+  assert.deepEqual(getMissingRequired({...READY, file: null, columns: []}, t), ['Missing required field: Upload file.'])
+})
+
+test('getMissingRequired: every catalog has the singular, the plural and the column message', async () => {
+  for (const locale of ['en', 'es', 'pt-BR', 'zh']) {
+    const t = await translator(locale)
+    const [one] = getMissingRequired({...READY, file: null}, t)
+    const [several, column] = getMissingRequired({...READY, name: '', repo: null, columns: upload(['Local Code']), isVersionMissing: true}, t)
+    assert.ok(one.includes(t('map_project.upload_file')) && !one.includes('map_project.'), `${locale}: ${one}`)
+    assert.ok(several.includes([t('common.name'), t('map_project.repository'), t('common.version')].join(', ')) && !several.includes('map_project.'), `${locale}: ${several}`)
+    assert.ok(column.includes('Name') && !column.includes('map_project.'), `${locale}: ${column}`)
+  }
 })
