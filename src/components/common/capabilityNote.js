@@ -3,6 +3,8 @@
 // the text it's sent: an API without the route sends nothing, and nothing shows.
 import React from 'react'
 
+import { getNotice } from './limitNotice.js'
+
 export const getCapabilityNoteRequest = ({baseURL, token, capability, owner, lang}) => {
   if(!baseURL || !token || !capability || !owner)
     return null
@@ -16,6 +18,17 @@ export const getCapabilityNoteRequest = ({baseURL, token, capability, owner, lan
 // Only a non-empty string becomes a line.
 export const toCapabilityNote = data =>
   typeof data?.message === 'string' && data.message.trim() ? data.message.trim() : null
+
+// The limit notice the API may send with the line, once the owner has no room
+// for one more: what it would refuse a create with, for a page that stops
+// before it asks (OpenConceptLab/ocl_online#785). Null when there's none, and
+// when the request fails.
+export const fetchCapabilityNotice = (get, options) => {
+  const request = getCapabilityNoteRequest(options)
+  if(!request)
+    return Promise.resolve(null)
+  return get(request.url, {params: request.params, headers: request.headers, timeout: 5000}).then(getNotice).catch(() => null)
+}
 
 // What a line is for: the capability, the owner and the language. None while
 // there's nothing to ask about.
