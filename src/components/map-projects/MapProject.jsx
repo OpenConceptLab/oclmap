@@ -6553,7 +6553,12 @@ const MapProject = () => {
       } catch (err) {
         // It waited for a sign-in, and wasn't sent as the run was stopped meanwhile.
         if(err?.cancelled) {
-          markRecommend(getCancelledAIStage({skipped: aiLimitRef.current.isSkipped(__index), analysed: existingAnalyses.length > 0}))
+          markRecommend(getCancelledAIStage({
+            skipped: aiLimitRef.current.isSkipped(__index),
+            // still the stage this request set when it started
+            owned: rowStageRef.current[__index]?.recommend === 0,
+            analysed: existingAnalyses.length > 0,
+          }))
           return null
         }
         if(handlePreviewLimitError(err, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {

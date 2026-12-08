@@ -191,9 +191,10 @@ export const createAILimit = () => {
 
 // The stage a row goes back to when its AI request waited for a sign-in and
 // the run was stopped meanwhile, so it was never sent: skipped, while the run
-// still counts the row as skipped for a limit, else what it had.
-export const getCancelledAIStage = ({ skipped = false, analysed = false } = {}) => {
-  if(skipped)
+// still counts the row as skipped for a limit and no other request for the row
+// has ended since this one started (`owned`), else what it had.
+export const getCancelledAIStage = ({ skipped = false, owned = true, analysed = false } = {}) => {
+  if(skipped && owned)
     return -5
   return analysed ? 1 : -1
 }
