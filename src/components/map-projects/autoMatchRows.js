@@ -197,10 +197,22 @@ export const createAILimit = () => {
     // that went through since used some of what the refusal says is left.
     // Another refusal costs nothing and has the current count.
     getRowToAskAgain: () => answeredSince ? refusedRow : null,
+    isSkipped: rowIndex => rows.has(rowIndex),
     isStopped: () => stopped,
     getRefusal: () => rows.size ? refusal : null,
     getCount: () => rows.size,
   }
+}
+
+// The stage a row goes back to when its AI request was cancelled before it was
+// sent: null if another request now owns the row, -5 if the run still counts it
+// skipped for a limit, else what it had.
+export const getCancelledAIStage = ({ skipped = false, owned = true, analysed = false } = {}) => {
+  if(!owned)
+    return null
+  if(skipped)
+    return -5
+  return analysed ? 1 : -1
 }
 
 // The same key for every retry of one AI request: the AI Assistant charges a
