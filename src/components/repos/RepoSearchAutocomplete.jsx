@@ -10,7 +10,7 @@ import GroupHeader from '../common/GroupHeader'
 import GroupItems from '../common/GroupItems'
 
 
-const RepoSearchAutocomplete = ({onChange, label, id, required, minCharactersForSearch, size, suggested, sx, value, repoType, ownRepo, autoFocus, disabled}) => {
+const RepoSearchAutocomplete = ({onChange, label, id, required, minCharactersForSearch, size, suggested, sx, value, repoType, ownRepo, autoFocus, disabled, error}) => {
   const { t } = useTranslation();
   const minLength = minCharactersForSearch || 2;
   const [input, setInput] = React.useState('')
@@ -120,6 +120,7 @@ const RepoSearchAutocomplete = ({onChange, label, id, required, minCharactersFor
             autoFocus={autoFocus}
             value={input || ''}
             required
+            error={Boolean(error)}
             label={label || t('map_project.source')}
             variant="outlined"
             fullWidth

@@ -7,7 +7,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns } from '../columnSuggestions.js'
+import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns } from '../columnSuggestions.js'
 
 const BASE = [
   {label: 'ID'},
@@ -33,6 +33,35 @@ test('suggestColumnLabels: Name goes to the strongest header, not the first', ()
     suggestColumnLabels(['Test Date', 'Test Description', 'Test Name'], BASE),
     [null, null, 'Name']
   )
+})
+
+test('suggestColumnLabels: clinical headers suggest Name (OpenConceptLab/ocl_online#841)', () => {
+  const headers = ['Diagnosis', 'Diagnoses', 'Procedure', 'Drug', 'Medication', 'Condition', 'Primary diagnosis', 'generic_drug']
+  headers.forEach(header => assert.deepEqual(suggestColumnLabels([header], BASE), ['Name'], header))
+  assert.deepEqual(suggestColumnLabels(['Local Code', 'Diagnosis', 'Group'], BASE), [null, 'Name', null])
+})
+
+test('suggestColumnLabels: a clinical word that only describes another one suggests nothing', () => {
+  const headers = [
+    'Diagnosis Date', 'Drug Dose', 'Procedure Code', 'Medication Route', 'Drug class', 'Conditional',
+    'Year of diagnosis', 'Age at Diagnosis', 'Reason for procedure', 'Number of drugs', 'Code/ID - Diagnosis'
+  ]
+  headers.forEach(header => assert.deepEqual(suggestColumnLabels([header], BASE), [null], header))
+  assert.deepEqual(suggestColumnLabels(['Description of diagnosis'], BASE), ['Name'])
+})
+
+test('suggestColumnLabels: a date column never takes Name from the column that holds names', () => {
+  assert.deepEqual(suggestColumnLabels(['Test Date', 'Date of Diagnosis', 'Diagnosis'], BASE), [null, null, 'Name'])
+  const dates = ['Test Date/Time', 'Test (Date/Time)', 'Test (date)', 'Test datetime']
+  dates.forEach(header => assert.deepEqual(suggestColumnLabels([header, 'Diagnosis'], BASE), [null, 'Name'], header))
+  assert.deepEqual(suggestColumnLabels(['Test update'], BASE), ['Name'])
+  assert.deepEqual(suggestColumnLabels(['Test Date', 'Diagnosis_Date'], BASE), [null, null])
+})
+
+test('suggestColumnLabels: a clinical word only takes Name when no other header has one of the general words', () => {
+  assert.deepEqual(suggestColumnLabels(['Drug', 'Drug Name'], BASE), [null, 'Name'])
+  assert.deepEqual(suggestColumnLabels(['Diagnosis', 'Diagnosis Description'], BASE), [null, 'Name'])
+  assert.deepEqual(suggestColumnLabels(['Drug Name/Strength', 'Generic Drug Name'], BASE), [null, 'Name'])
 })
 
 test('suggestColumnLabels: exact matches are left alone', () => {
@@ -181,4 +210,20 @@ test('applyTemplateColumns leaves unmatched columns as suggestions and ignores a
   const uploaded = [{label: 'Other', dataKey: 'Other', original: 'Other', auto: true}]
   assert.equal(applyTemplateColumns(uploaded, []), uploaded)
   assert.deepEqual(applyTemplateColumns(uploaded, [{label: 'Name', original: 'Component'}]), uploaded)
+})
+
+test('getMissingColumns: a save needs a column mapped to Name', () => {
+  const missing = headers => getMissingColumns(upload(headers))
+  assert.deepEqual(missing(['Local Code', 'Diagnosis']), [])
+  assert.deepEqual(missing(['Name']), [])
+  assert.deepEqual(missing(['name']), [])
+  assert.deepEqual(missing(['Local Code', 'Synonyms']), ['Name'])
+  assert.deepEqual(getMissingColumns(updateColumnState(upload(['Diagnosis']), 0, null)), ['Name'])
+  assert.deepEqual(getMissingColumns([]), ['Name'])
+  assert.deepEqual(getMissingColumns([{label: undefined}]), ['Name'])
+})
+
+test('getMissingColumns: any other column can be required too', () => {
+  const columns = upload(['Local Code', 'Diagnosis'])
+  assert.deepEqual(getMissingColumns(columns, ['Name', 'Synonyms', 'Property: SYSTEM']), ['Synonyms', 'Property: SYSTEM'])
 })
