@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import i18next from 'i18next'
 
-import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns, getMissingRequired } from '../columnSuggestions.js'
+import { suggestColumnLabels, isCodeLikeHeader, updateColumnState, resuggestColumns, applyTemplateColumns, getMissingColumns, getMissingRequired, getColumnHeader, toRestoredColumn } from '../columnSuggestions.js'
 
 const BASE = [
   {label: 'ID'},
@@ -228,6 +228,40 @@ test('getMissingColumns: a save needs a column mapped to Name', () => {
 test('getMissingColumns: any other column can be required too', () => {
   const columns = upload(['Local Code', 'Diagnosis'])
   assert.deepEqual(getMissingColumns(columns, ['Name', 'Synonyms', 'Property: SYSTEM']), ['Synonyms', 'Property: SYSTEM'])
+})
+
+// OpenConceptLab/ocl_online#929: a reopened project shows each column under the
+// file's own name, with its mapping, before and after the target version loads.
+test('getColumnHeader shows the file\'s name with a recognised mapping', () => {
+  const column = {dataKey: 'Specimen', original: 'Specimen', label: 'Property: SYSTEM'}
+  assert.deepEqual(getColumnHeader(column, true, true), {name: 'Specimen', mapping: 'Property: SYSTEM'})
+})
+
+test('getColumnHeader keeps a saved mapping while the target version loads', () => {
+  const column = {dataKey: 'Specimen', original: 'Specimen', label: 'Property: SYSTEM'}
+  assert.deepEqual(getColumnHeader(column, false, false), {name: 'Specimen', mapping: 'Property: SYSTEM'})
+})
+
+test('getColumnHeader shows no mapping the loaded target does not recognise', () => {
+  const column = {dataKey: 'Specimen', original: 'Specimen', label: 'Property: SYSTEM'}
+  assert.equal(getColumnHeader(column, false, true).mapping, null)
+})
+
+test('getColumnHeader shows no mapping for an unmapped column while loading', () => {
+  assert.equal(getColumnHeader({dataKey: 'Code', original: 'Code', label: 'Code'}, false, false).mapping, null)
+  assert.equal(getColumnHeader({dataKey: 'Lab', original: 'Lab', label: '', unmapped: true}, false, false).mapping, null)
+})
+
+test('getColumnHeader names a column saved without its original by its dataKey', () => {
+  assert.equal(getColumnHeader({dataKey: 'Specimen', label: 'Property: SYSTEM'}, true, true).name, 'Specimen')
+})
+
+test('toRestoredColumn keeps the file\'s name and drops suggestion state', () => {
+  assert.deepEqual(
+    toRestoredColumn({dataKey: 'Specimen', label: 'Property: SYSTEM', hidden: false, auto: true, suggested: true, width: 120}),
+    {dataKey: 'Specimen', label: 'Property: SYSTEM', width: 120, original: 'Specimen'}
+  )
+  assert.equal(toRestoredColumn({dataKey: 'Specimen', original: 'Specimen ', label: 'Name'}).original, 'Specimen ')
 })
 
 const translator = async locale => {

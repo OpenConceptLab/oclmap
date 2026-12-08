@@ -165,3 +165,27 @@ export const applyTemplateColumns = (columns, templateColumns) => {
     }
   })
 }
+
+/**
+ * What a column's grid header shows: the file's own column name and, when the
+ * column is mapped, its mapping as a chip. A target's properties are known only
+ * once its version loads, so until then a reopened project's property mapping
+ * is shown as it was saved rather than as unrecognised
+ * (OpenConceptLab/ocl_online#929). `isValid` says whether the loaded target
+ * recognises the mapping.
+ */
+export const getColumnHeader = (column, isValid, isTargetLoaded) => {
+  const name = column?.original ?? column?.dataKey ?? column?.label ?? ''
+  const label = column?.label || ''
+  const isPending = !isTargetLoaded && Boolean(label) && label !== name && !column?.unmapped
+  return {name, mapping: (isValid || isPending) ? label : null}
+}
+
+/**
+ * A saved column as the grid uses it. Columns saved before every save kept the
+ * file's own name (`original`) fall back to their `dataKey`, which is that name.
+ */
+export const toRestoredColumn = ({hidden: _hidden, auto: _auto, suggested: _suggested, ...column}) => ({ // eslint-disable-line no-unused-vars
+  ...column,
+  original: column.original ?? column.dataKey
+})
