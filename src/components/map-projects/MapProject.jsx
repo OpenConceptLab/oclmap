@@ -305,7 +305,7 @@ const MapProject = () => {
   // The limit the current run's AI step met, if any. Each run has its own: a
   // limit can renew or be raised while the project is open.
   const aiLimitRef = React.useRef(createAILimit());
-  // how many AI requests each row has in flight, so one that's cancelled leaves the row to the others
+  // each row's AI requests in flight, so one that's cancelled leaves the row to the others
   const aiRowRequestsRef = React.useRef({});
   // What a limit did to the AI step, in a strip until it's closed: above the
   // rows for a run, or a row asked for from the table, and in its panel for a
@@ -6407,6 +6407,10 @@ const MapProject = () => {
           setAINotice(null)
       }
       markRecommend(0)
+      // a request of a run that a newer one superseded can't set the row, so it isn't another owner
+      const aiRequest = {isSuperseded}
+      const rowRequests = aiRowRequestsRef.current[__index] = aiRowRequestsRef.current[__index] || new Set()
+      rowRequests.add(aiRequest)
       let rowData = prepareRow(__row, true, true)
 
       const requestedModel = getRequestedAIModel()
@@ -6416,6 +6420,7 @@ const MapProject = () => {
         if(!activePromptTemplate?.key) {
           setAlert({message: t('map_project.ai_prompt_template_unavailable'), severity: 'error'})
           markRecommend(-3)
+          rowRequests.delete(aiRequest)
           return -3
         }
         // Single-row invocations (no caller-supplied resolvedPromptTemplate)
@@ -6443,6 +6448,7 @@ const MapProject = () => {
         let timestamp = moment().toDate()
         log({created_at: timestamp, action: 'AIRecommendation', description: errorMessage, extras: {error: errorMessage, model: requestedModel, prompt_template: getPromptTemplateRef(), prompt_template_uri: getPromptTemplateRef()?.uri}}, __index)
         setAlert({message: errorMessage, severity: 'error'})
+        rowRequests.delete(aiRequest)
         return -2
       }
       const promptTemplateRef = getPromptTemplateRef(activePromptTemplate)
@@ -6478,7 +6484,6 @@ const MapProject = () => {
           singleAICallsOverlappedRef.current = true
         singleAICallsInFlightRef.current += 1
       }
-      aiRowRequestsRef.current[__index] = (aiRowRequestsRef.current[__index] || 0) + 1
       try {
         const response = await retryWithBackoff(
           attempt => service.request('POST', payload, undefined, {headers: {
@@ -6559,7 +6564,8 @@ const MapProject = () => {
           const stage = getCancelledAIStage({
             skipped: aiLimitRef.current.isSkipped(__index),
             // no other request for the row in flight, and none set it since this one began
-            owned: aiRowRequestsRef.current[__index] === 1 && rowStageRef.current[__index]?.recommend === 0,
+            owned: [...rowRequests].every(request => request === aiRequest || request.isSuperseded()) &&
+              rowStageRef.current[__index]?.recommend === 0,
             analysed: existingAnalyses.length > 0,
           })
           if(stage !== null)
@@ -6578,7 +6584,7 @@ const MapProject = () => {
         setAlert({message: errorMessage, severity: 'error'})
         return -2
       } finally {
-        aiRowRequestsRef.current[__index] -= 1
+        rowRequests.delete(aiRequest)
         // A reply kept for another project than the open one (it was saved
         // while the call was in flight) leaves the open one's to ask for.
         const keptForOpenProject = invokeProjectId === usageProjectIdRef.current
