@@ -136,6 +136,7 @@ import { buildBridgeTargetDownloadEntries, buildQualityRowViews, conceptBelongsT
 import { formatClockTime, getCapacityWaitLabel, mergeCapacityWaits } from './rowProgress.js'
 import { createLatestRead, getRetryAt, isSameTargetRepo, settleRepoRead } from './targetReads'
 import { createProjectLogsLoader, mergeSavedLogs, savedLogsFromResult } from './projectLogSync'
+import { withSavedOwner } from './projectOwner'
 import { createMappedSourcesReader, MAPPED_SOURCES_PAGE_SIZE, probeBridgeMappedSources } from './mappedSources'
 
 import './MapProject.scss'
@@ -1985,7 +1986,9 @@ const MapProject = () => {
           setConfigure(false)
         }
         setProjectPromptTemplateKey(response.data?.prompt_template_key || getProjectPromptTemplateKey())
-        setProject(response.data)
+        // The answer has no owner: the project keeps the one it was saved
+        // under, so what names it is right before a reload (ocl_online#942).
+        setProject(withSavedOwner(response.data, owner))
         // The new project's usage is asked for once the route has its id.
         if(!isUpdate)
           refreshMapperQuotaCache({usage: false})
