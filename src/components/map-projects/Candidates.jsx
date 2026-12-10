@@ -78,17 +78,17 @@ const Sort = ({ selected, onSort }) => {
         onClose={() => setAnchorEl(false)}
       sx={{'.MuiPaper-root': {backgroundColor: 'surface.n94'}}}
       >
-        <ListItemButton id='sort_by_unified' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('rerank_score')} selected={selected === 'rerank_score'}>
+        <ListItemButton id='sort_by_unified' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('rerank_score')} selected={selected === 'rerank_score'}>
           <ListItemText primary={t('map_project.sort_by_unified_score')} />
         </ListItemButton>
-        <ListItemButton id='sort_by_raw_score' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('algo_score')} selected={selected === 'algo_score'}>
+        <ListItemButton id='sort_by_raw_score' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('algo_score')} selected={selected === 'algo_score'}>
           <ListItemText primary={t('map_project.sort_by_raw_algo_score')} />
         </ListItemButton>
         <Divider />
-        <ListItemButton id='sort_by_id' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('id')} selected={selected === 'id'}>
+        <ListItemButton id='sort_by_id' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('id')} selected={selected === 'id'}>
           <ListItemText primary={t('map_project.concept_id')} />
         </ListItemButton>
-        <ListItemButton id='sort_by_name' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('display_name')} selected={selected === 'display_name'}>
+        <ListItemButton id='sort_by_name' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('display_name')} selected={selected === 'display_name'}>
           <ListItemText primary={t('concept.display_name')} />
         </ListItemButton>
     </Menu>
@@ -119,15 +119,15 @@ const Group = ({ selected, onGroup, hasAIAnalysis }) => {
         onClose={() => setAnchorEl(false)}
       sx={{'.MuiPaper-root': {backgroundColor: 'surface.n94'}}}
       >
-        <ListItemButton id='group_by_quality' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('quality')} selected={selected === 'quality'}>
+        <ListItemButton id='group_by_quality' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('quality')} selected={selected === 'quality'}>
           <ListItemText primary={t('map_project.group_by_match_quality')} />
         </ListItemButton>
-        <ListItemButton id='group_by_algorithm' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('algorithm')} selected={selected === 'algorithm'}>
+        <ListItemButton id='group_by_algorithm' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('algorithm')} selected={selected === 'algorithm'}>
           <ListItemText primary={t('map_project.algorithm')} />
         </ListItemButton>
         {
           hasAIAnalysis &&
-            <ListItemButton id='group_by_ai_analysis' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('ai_analysis')} selected={selected === 'ai_analysis'}>
+            <ListItemButton id='group_by_ai_analysis' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('ai_analysis')} selected={selected === 'ai_analysis'}>
               <ListItemText primary={t('map_project.group_by_ai_analysis')} />
             </ListItemButton>
         }

@@ -7,7 +7,7 @@ import { createItems } from '../../common/navigation';
 import OrgIcon from '../orgs/OrgIcon'
 import RepoIcon from '../repos/RepoIcon'
 
-const ITEM_SX = {padding: '8px 12px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}
+const ITEM_SX = {padding: '8px 12px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}
 
 const CREATE_ITEM_IDS = {org: 'addOrg', repo: 'addRepo', 'map-project': 'addMapProject', import: 'bulkImport'}
 const CREATE_ITEM_LABELS = {org: 'org.org', repo: 'repo.repo', 'map-project': 'map_project.mapping_project', import: 'import.bulk_import'}

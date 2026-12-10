@@ -29,8 +29,6 @@ const RepoListItem = ({ option, listItemProps, sx }) => {
                 textDecoration: 'none !important'
               },
               '&:active': {
-                outline: 'none',
-                outlineOffset: 0,
                 textDecoration: 'none !important'
               },
               height: '36px',

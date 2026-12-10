@@ -87,7 +87,6 @@ const ActionButton = ({action, size, onClick}) => {
         flexShrink: 0,
         ...(variant === 'outlined' ? {backgroundColor: 'rgba(255,255,255,.6)'} : {}),
         '&, &:hover, &:focus, &:active': {color: contained ? 'primary.contrastText' : 'primary.main', textDecoration: 'none'},
-        '&:focus:not(:focus-visible)': {outline: 'none'},
       }}
     >
       {action.label}

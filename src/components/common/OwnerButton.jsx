@@ -19,8 +19,7 @@ const Owner = ({owner, ownerType, ownerURL, noIcons, sx, ...rest}) => {
         '&:focus': {
           textTransform: 'none',
           color: 'inherit',
-          background: 'transparent',
-          outline: 'none'
+          background: 'transparent'
         },
         padding: ownerURL ? '4px' : '0 8px',
         minWidth: 'auto',

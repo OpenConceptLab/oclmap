@@ -20,14 +20,12 @@ const Link = ({ label, href, sx, ...rest }) => (
         backgroundColor: 'inherit',
         textTransform: 'none',
         textDecoration: 'none',
-        outline: 'none',
       },
       '&:focus': {
         color: 'primary.main',
         backgroundColor: 'inherit',
         textTransform: 'none',
         textDecoration: 'none',
-        outline: 'none',
       }
     }, sx || {})}
     {...rest}
