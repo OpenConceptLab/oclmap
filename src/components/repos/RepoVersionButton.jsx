@@ -19,8 +19,7 @@ const RepoVersionButton = ({icon, repo, repoType, version, repoLabelStyle, versi
         '&:focus': {
           textTransform: 'none',
           color: 'inherit',
-          background: 'transparent',
-          outline: 'none'
+          background: 'transparent'
         },
         padding: href ? '4px' : 0,
         minWidth: 'auto',

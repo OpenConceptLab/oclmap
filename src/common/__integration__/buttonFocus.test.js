@@ -119,6 +119,23 @@ test('Bootstrap\'s a:hover and a:focus don\'t change a contained button\'s text 
   }
 })
 
+test('a focused button rendered as a link shows only its own ring, not Bootstrap\'s outline', async () => {
+  const css = readFileSync(new URL('../../../public/bootstrap.min.css', import.meta.url), 'utf8')
+  const bootstrap = document.createElement('style')
+  bootstrap.textContent = css.match(/a:focus\{outline[^}]*\}/)[0]
+  document.head.appendChild(bootstrap)
+  try {
+    const { getByRole } = render(React.createElement(ThemeProvider, { theme }, React.createElement(Button, { href: '#new' }, 'New')))
+    const link = getByRole('link', { name: 'New' })
+    await act(async () => { link.focus() })
+    assert.ok(link.classList.contains('Mui-focusVisible'), 'the link should be focus-visible')
+    assert.equal(window.getComputedStyle(link).boxShadow, RING)
+    assert.equal(window.getComputedStyle(link).outlineStyle, 'none')
+  } finally {
+    bootstrap.remove()
+  }
+})
+
 // happy-dom doesn't match :hover. Add a stylesheet that repeats every :hover
 // rule for `.<name>`, and return it so the caller can remove it.
 function hoverRulesAsClass(name) {

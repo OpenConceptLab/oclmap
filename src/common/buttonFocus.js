@@ -18,6 +18,9 @@ export const buttonFocusComponents = (inner, outer) => {
           '&.Mui-focusVisible': {
             boxShadow: ring,
           },
+          'a&:focus': {
+            outline: 'none',
+          },
           // On a contained button rendered as a link, Bootstrap 3's
           // `a:hover, a:focus` color and underline outrank MUI's (an element
           // and a class beat one class). This restores MUI's text color.
