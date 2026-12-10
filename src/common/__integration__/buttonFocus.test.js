@@ -41,8 +41,16 @@ const focusButton = async (element, name) => {
 const assertRingWithoutRipple = button => {
   assert.ok(button.classList.contains('Mui-focusVisible'), 'the button should be focus-visible')
   assert.equal(window.getComputedStyle(button).boxShadow, RING)
+  assertForcedColorsOutline(button)
   // A count, not the element: printing a DOM node in a failure message hangs.
   assert.equal(button.querySelectorAll('.MuiTouchRipple-childPulsate').length, 0, 'no focus ripple should pulse')
+}
+
+const assertForcedColorsOutline = element => {
+  const { outlineStyle, outlineWidth, outlineColor } = window.getComputedStyle(element)
+  assert.equal(outlineStyle, 'solid', 'forced colors drop the ring and repaint this outline')
+  assert.equal(outlineWidth, '2px')
+  assert.equal(outlineColor, 'transparent')
 }
 
 for (const variant of ['contained', 'outlined', 'text']) {
@@ -119,38 +127,22 @@ test('Bootstrap\'s a:hover and a:focus don\'t change a contained button\'s text 
   }
 })
 
-test('a focused button rendered as a link drops Bootstrap\'s outline for its own ring, except in forced colors', async () => {
+test('a focused button rendered as a link shows its own ring and outline, not Bootstrap\'s', async () => {
   const css = readFileSync(new URL('../../../public/bootstrap.min.css', import.meta.url), 'utf8')
   const bootstrap = document.createElement('style')
   bootstrap.textContent = css.match(/a:focus\{outline[^}]*\}/)[0]
   document.head.appendChild(bootstrap)
-  let normalColors
   try {
     const { getByRole } = render(React.createElement(ThemeProvider, { theme }, React.createElement(Button, { href: '#new' }, 'New')))
     const link = getByRole('link', { name: 'New' })
     await act(async () => { link.focus() })
     assert.ok(link.classList.contains('Mui-focusVisible'), 'the link should be focus-visible')
     assert.equal(window.getComputedStyle(link).boxShadow, RING)
-    assert.notEqual(window.getComputedStyle(link).outlineStyle, 'none', 'forced colors drop the ring, so Bootstrap\'s outline must stay')
-
-    normalColors = mediaRulesUnconditional('(forced-colors: none)')
-    assert.equal(window.getComputedStyle(link).outlineStyle, 'none')
+    assertForcedColorsOutline(link)
   } finally {
-    normalColors?.remove()
     bootstrap.remove()
   }
 })
-
-function mediaRulesUnconditional(query) {
-  const style = document.createElement('style')
-  style.textContent = Array.from(document.styleSheets)
-    .flatMap(sheet => Array.from(sheet.cssRules))
-    .filter(rule => rule.media?.mediaText === query)
-    .flatMap(rule => Array.from(rule.cssRules, inner => inner.cssText))
-    .join('\n')
-  document.head.appendChild(style)
-  return style
-}
 
 // happy-dom doesn't match :hover. Add a stylesheet that repeats every :hover
 // rule for `.<name>`, and return it so the caller can remove it.

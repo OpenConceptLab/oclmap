@@ -6,6 +6,7 @@
 // instead: `inner` next to the button, `outer` around it. The click ripple stays.
 export const buttonFocusComponents = (inner, outer) => {
   const ring = `0 0 0 2px ${inner}, 0 0 0 4px ${outer}`
+  const forcedColorsOutline = '2px solid transparent'
   return {
     MuiButton: {
       defaultProps: {
@@ -17,11 +18,7 @@ export const buttonFocusComponents = (inner, outer) => {
           // contained button's focus elevation.
           '&.Mui-focusVisible': {
             boxShadow: ring,
-          },
-          '@media (forced-colors: none)': {
-            'a&:focus': {
-              outline: 'none',
-            },
+            outline: forcedColorsOutline,
           },
           // On a contained button rendered as a link, Bootstrap 3's
           // `a:hover, a:focus` color and underline outrank MUI's (an element
@@ -41,6 +38,7 @@ export const buttonFocusComponents = (inner, outer) => {
           // the ring's edge.
           '&.Mui-focusVisible': {
             boxShadow: ring,
+            outline: forcedColorsOutline,
             zIndex: 1,
           },
         },
