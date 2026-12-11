@@ -20,6 +20,7 @@
 
 import isFunction from 'lodash/isFunction.js'
 import { withoutTokens } from './tokenScope.js'
+import { untilCancelled } from './capacity.js'
 
 export const REQUEST_SOURCE = {
   AUTOMATCH: 'automatch',
@@ -111,6 +112,8 @@ export const buildAttributionHeaders = ({
  * @param {object|null}   [opts.template]      prompt-template ref (AI runs only)
  * @param {object|string|null} [opts.aiModel]  AI model a staff user picked (AI runs only);
  *                                            null means the template's default model
+ * @param {number[]}      [opts.rowIndexes]    the run's row indexes, kept as row_ranges
+ *                                            so a later re-run can find this run
  */
 export const buildConfigSnapshot = ({
   selectedAlgos = [],
@@ -119,6 +122,7 @@ export const buildConfigSnapshot = ({
   filters = null,
   template = null,
   aiModel = null,
+  rowIndexes = [],
 } = {}) => ({
   algorithms: (selectedAlgos || []).map(algo => {
     const clean = {}
@@ -132,7 +136,81 @@ export const buildConfigSnapshot = ({
   filters: filters || null,
   template: template || null,
   ai_model: aiModel || null,
+  row_ranges: toRowRanges(rowIndexes),
 })
+
+// Past this many ranges a run's rows aren't kept: it can't be a re-run's parent, and
+// every run start, which reads the newest runs, stays light.
+export const MAX_ROW_RANGES = 500
+
+/**
+ * Compact row indexes into sorted, inclusive [start, end] ranges:
+ * [0, 1, 2, 5, 7, 8] -> [[0, 2], [5, 5], [7, 8]].
+ * Null when that needs more than MAX_ROW_RANGES ranges.
+ */
+export const toRowRanges = (rowIndexes = []) => {
+  const sorted = [...new Set((rowIndexes || []).filter(Number.isInteger))].sort((a, b) => a - b)
+  const ranges = []
+  sorted.forEach(index => {
+    const last = ranges[ranges.length - 1]
+    if(last && index === last[1] + 1)
+      last[1] = index
+    else
+      ranges.push([index, index])
+  })
+  return ranges.length > MAX_ROW_RANGES ? null : ranges
+}
+
+// Ranges as toRowRanges saves them: [start, end] integer pairs, sorted and not overlapping
+const isValidRowRanges = ranges => Array.isArray(ranges) && ranges.length > 0 && ranges.every((range, i) =>
+  Array.isArray(range) && range.length === 2 && Number.isInteger(range[0]) && Number.isInteger(range[1]) &&
+  range[0] <= range[1] && (i === 0 || range[0] > ranges[i - 1][1]))
+
+// ranges are sorted and don't overlap, so a binary search finds the one that could hold index
+const rangesInclude = (ranges, index) => {
+  let low = 0
+  let high = ranges.length - 1
+  while(low <= high) {
+    const mid = (low + high) >> 1
+    const [start, end] = ranges[mid]
+    if(index < start)
+      high = mid - 1
+    else if(index > end)
+      low = mid + 1
+    else
+      return true
+  }
+  return false
+}
+
+/**
+ * The run a new run re-runs: the newest of `runs` (newest first, with config_snapshot)
+ * that had at least as many rows and whose row_ranges hold every one of `rowIndexes`.
+ * Null when none does, so the new run starts a chain of its own. A run saved without
+ * valid row_ranges is never a parent.
+ */
+export const getRerunParent = (runs, rowIndexes = []) => {
+  if(!Array.isArray(runs) || !rowIndexes?.length)
+    return null
+  return runs.find(run => {
+    const ranges = run?.config_snapshot?.row_ranges
+    return Boolean(run?.id) && Number.isInteger(run.intended_rows) && run.intended_rows >= rowIndexes.length &&
+      isValidRowRanges(ranges) && rowIndexes.every(index => rangesInclude(ranges, index))
+  }) || null
+}
+
+/**
+ * Fetch a project's newest runs with `fetchRuns` (a promise of the API response) and
+ * pick the parent of a run of `rowIndexes`. Null when the fetch fails or is stopped.
+ */
+export const findRerunParent = async ({ fetchRuns, rowIndexes = [], isStopped = () => false } = {}) => {
+  try {
+    const outcome = await untilCancelled(fetchRuns(), isStopped)
+    return outcome.settled ? getRerunParent(outcome.value?.data, rowIndexes) : null
+  } catch {
+    return null
+  }
+}
 
 /**
  * Derive AutomatchRun completion counts + status from the per-row algo stages

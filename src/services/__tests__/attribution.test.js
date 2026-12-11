@@ -19,6 +19,10 @@ import {
   matchesOnOCL,
   buildConfigSnapshot,
   summarizeRunCompletion,
+  toRowRanges,
+  getRerunParent,
+  findRerunParent,
+  MAX_ROW_RANGES,
   REQUEST_SOURCE,
   REQUEST_SOURCE_HEADER,
   EVENT_METADATA_HEADER,
@@ -305,4 +309,80 @@ test('buildConfigSnapshot leaves out every token', () => {
   })
   assert.deepEqual(snapshot.algorithms, [{id: 'custom-1', type: 'custom', url: 'https://match.example.com/'}])
   assert.equal(JSON.stringify(snapshot).includes('"token"'), false)
+})
+
+test('toRowRanges: compacts sorted, de-duplicated indexes into inclusive ranges', () => {
+  assert.deepEqual(toRowRanges([8, 0, 2, 1, 5, 7, 2]), [[0, 2], [5, 5], [7, 8]])
+  assert.deepEqual(toRowRanges([]), [])
+  assert.deepEqual(toRowRanges(undefined), [])
+  assert.deepEqual(toRowRanges([3, null, 'x', 4]), [[3, 4]])
+})
+
+test('buildConfigSnapshot: keeps the run rows as row_ranges', () => {
+  assert.deepEqual(buildConfigSnapshot({ rowIndexes: [4, 2, 3] }).row_ranges, [[2, 4]])
+  assert.deepEqual(buildConfigSnapshot().row_ranges, [])
+})
+
+test('getRerunParent: the newest run that already had every row', () => {
+  const runs = [
+    { id: 30, intended_rows: 5, config_snapshot: { row_ranges: [[0, 4]] } },
+    { id: 20, intended_rows: 20, config_snapshot: { row_ranges: [[0, 9], [20, 29]] } },
+    { id: 10, intended_rows: 100, config_snapshot: { row_ranges: [[0, 99]] } },
+  ]
+  assert.equal(getRerunParent(runs, [1, 3]).id, 30)
+  assert.equal(getRerunParent(runs, [3, 25]).id, 20)
+  assert.equal(getRerunParent(runs, [3, 15]).id, 10)
+  assert.equal(getRerunParent(runs, [3, 100]), null)
+})
+
+test('getRerunParent: a run saved without row_ranges is never a parent', () => {
+  const runs = [{ id: 2, config_snapshot: {} }, { id: 1 }, { id: 3, config_snapshot: { row_ranges: [] } }]
+  assert.equal(getRerunParent(runs, [0]), null)
+  assert.equal(getRerunParent(null, [0]), null)
+  assert.equal(getRerunParent([{ id: 1, intended_rows: 6, config_snapshot: { row_ranges: [[0, 5]] } }], []), null)
+})
+
+test('toRowRanges: null past MAX_ROW_RANGES, so a scattered run keeps no rows', () => {
+  const everyOther = count => Array.from({ length: count }, (_, i) => i * 2)
+  assert.equal(toRowRanges(everyOther(MAX_ROW_RANGES)).length, MAX_ROW_RANGES)
+  assert.equal(toRowRanges(everyOther(MAX_ROW_RANGES + 1)), null)
+  assert.equal(buildConfigSnapshot({ rowIndexes: everyOther(MAX_ROW_RANGES + 1) }).row_ranges, null)
+  assert.equal(getRerunParent([{ id: 1, config_snapshot: { row_ranges: null } }], [0]), null)
+})
+
+const runsResponse = { data: [{ id: 7, intended_rows: 10, config_snapshot: { row_ranges: [[0, 9]] } }] }
+
+test('findRerunParent: picks the parent from the fetched runs', async () => {
+  assert.equal((await findRerunParent({ fetchRuns: () => Promise.resolve(runsResponse), rowIndexes: [2, 3] })).id, 7)
+  assert.equal(await findRerunParent({ fetchRuns: () => Promise.resolve(runsResponse), rowIndexes: [12] }), null)
+})
+
+test('findRerunParent: a failed, throwing or unexpected lookup gives no parent', async () => {
+  assert.equal(await findRerunParent({ fetchRuns: () => Promise.reject(new Error('502')), rowIndexes: [2] }), null)
+  assert.equal(await findRerunParent({ fetchRuns: () => { throw new Error('no url') }, rowIndexes: [2] }), null)
+  assert.equal(await findRerunParent({ fetchRuns: () => Promise.resolve({ data: { detail: 'x' } }), rowIndexes: [2] }), null)
+  assert.equal(await findRerunParent({ fetchRuns: () => Promise.resolve(undefined), rowIndexes: [2] }), null)
+})
+
+test('findRerunParent: a stopped run stops waiting for the lookup', async () => {
+  const parent = await findRerunParent({ fetchRuns: () => new Promise(() => {}), rowIndexes: [2], isStopped: () => true })
+  assert.equal(parent, null)
+})
+
+test('getRerunParent: malformed row_ranges never make a parent', () => {
+  const runWith = row_ranges => [{ id: 1, intended_rows: 100, config_snapshot: { row_ranges } }]
+  for(const ranges of [[null], [[0]], [[0, 9, 12]], [['0', '9']], [[9, 0]], [[5, 9], [0, 4]], [[0, 9], [9, 12]], [{ start: 0, end: 9 }], '0-9'])
+    assert.equal(getRerunParent(runWith(ranges), [2]), null, JSON.stringify(ranges))
+  assert.equal(getRerunParent(runWith([[0, 9], [10, 12]]), [2, 11]).id, 1)
+})
+
+test('getRerunParent: a run with fewer rows than the new run is never its parent', () => {
+  const runs = [
+    { id: 2, intended_rows: 5, config_snapshot: { row_ranges: [[0, 99]] } },
+    { id: 1, intended_rows: 100, config_snapshot: { row_ranges: [[0, 99]] } },
+  ]
+  const twenty = Array.from({ length: 20 }, (_, i) => i)
+  assert.equal(getRerunParent(runs, twenty).id, 1)
+  assert.equal(getRerunParent(runs, [0, 1]).id, 2)
+  assert.equal(getRerunParent([{ id: 3, config_snapshot: { row_ranges: [[0, 99]] } }], [0]), null)
 })
