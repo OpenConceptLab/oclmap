@@ -161,13 +161,18 @@ export const toRowRanges = (rowIndexes = []) => {
   return ranges.length > MAX_ROW_RANGES ? null : ranges
 }
 
+// Ranges as toRowRanges saves them: [start, end] integer pairs, sorted and not overlapping
+const isValidRowRanges = ranges => Array.isArray(ranges) && ranges.length > 0 && ranges.every((range, i) =>
+  Array.isArray(range) && range.length === 2 && Number.isInteger(range[0]) && Number.isInteger(range[1]) &&
+  range[0] <= range[1] && (i === 0 || range[0] > ranges[i - 1][1]))
+
 // ranges are sorted and don't overlap, so a binary search finds the one that could hold index
 const rangesInclude = (ranges, index) => {
   let low = 0
   let high = ranges.length - 1
   while(low <= high) {
     const mid = (low + high) >> 1
-    const [start, end] = ranges[mid] || []
+    const [start, end] = ranges[mid]
     if(index < start)
       high = mid - 1
     else if(index > end)
@@ -180,15 +185,17 @@ const rangesInclude = (ranges, index) => {
 
 /**
  * The run a new run re-runs: the newest of `runs` (newest first, with config_snapshot)
- * whose row_ranges hold every one of `rowIndexes`. Null when none does, so the new
- * run starts a chain of its own. A run saved without row_ranges is never a parent.
+ * that had at least as many rows and whose row_ranges hold every one of `rowIndexes`.
+ * Null when none does, so the new run starts a chain of its own. A run saved without
+ * valid row_ranges is never a parent.
  */
 export const getRerunParent = (runs, rowIndexes = []) => {
   if(!Array.isArray(runs) || !rowIndexes?.length)
     return null
   return runs.find(run => {
     const ranges = run?.config_snapshot?.row_ranges
-    return run?.id && Array.isArray(ranges) && ranges.length && rowIndexes.every(index => rangesInclude(ranges, index))
+    return Boolean(run?.id) && Number.isInteger(run.intended_rows) && run.intended_rows >= rowIndexes.length &&
+      isValidRowRanges(ranges) && rowIndexes.every(index => rangesInclude(ranges, index))
   }) || null
 }
 
