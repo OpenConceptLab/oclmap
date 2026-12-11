@@ -111,6 +111,8 @@ export const buildAttributionHeaders = ({
  * @param {object|null}   [opts.template]      prompt-template ref (AI runs only)
  * @param {object|string|null} [opts.aiModel]  AI model a staff user picked (AI runs only);
  *                                            null means the template's default model
+ * @param {number[]}      [opts.rowIndexes]    the run's row indexes, kept as row_ranges
+ *                                            so a later re-run can find this run
  */
 export const buildConfigSnapshot = ({
   selectedAlgos = [],
@@ -119,6 +121,7 @@ export const buildConfigSnapshot = ({
   filters = null,
   template = null,
   aiModel = null,
+  rowIndexes = [],
 } = {}) => ({
   algorithms: (selectedAlgos || []).map(algo => {
     const clean = {}
@@ -132,7 +135,56 @@ export const buildConfigSnapshot = ({
   filters: filters || null,
   template: template || null,
   ai_model: aiModel || null,
+  row_ranges: toRowRanges(rowIndexes),
 })
+
+/**
+ * Compact row indexes into sorted, inclusive [start, end] ranges:
+ * [0, 1, 2, 5, 7, 8] -> [[0, 2], [5, 5], [7, 8]].
+ */
+export const toRowRanges = (rowIndexes = []) => {
+  const sorted = [...new Set((rowIndexes || []).filter(Number.isInteger))].sort((a, b) => a - b)
+  const ranges = []
+  sorted.forEach(index => {
+    const last = ranges[ranges.length - 1]
+    if(last && index === last[1] + 1)
+      last[1] = index
+    else
+      ranges.push([index, index])
+  })
+  return ranges
+}
+
+// ranges are sorted and don't overlap, so a binary search finds the one that could hold index
+const rangesInclude = (ranges, index) => {
+  let low = 0
+  let high = ranges.length - 1
+  while(low <= high) {
+    const mid = (low + high) >> 1
+    const [start, end] = ranges[mid] || []
+    if(index < start)
+      high = mid - 1
+    else if(index > end)
+      low = mid + 1
+    else
+      return true
+  }
+  return false
+}
+
+/**
+ * The run a new run re-runs: the newest of `runs` (newest first, with config_snapshot)
+ * whose row_ranges hold every one of `rowIndexes`. Null when none does, so the new
+ * run starts a chain of its own. A run saved without row_ranges is never a parent.
+ */
+export const getRerunParent = (runs, rowIndexes = []) => {
+  if(!Array.isArray(runs) || !rowIndexes?.length)
+    return null
+  return runs.find(run => {
+    const ranges = run?.config_snapshot?.row_ranges
+    return run?.id && Array.isArray(ranges) && ranges.length && rowIndexes.every(index => rangesInclude(ranges, index))
+  }) || null
+}
 
 /**
  * Derive AutomatchRun completion counts + status from the per-row algo stages

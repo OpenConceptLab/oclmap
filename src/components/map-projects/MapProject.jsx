@@ -70,7 +70,7 @@ import { OperationsContext } from '../app/LayoutContext';
 
 import APIService, { getThrottlingDetails, isTransientNetworkError, retryWithBackoff } from '../../services/APIService';
 import { matchToken, lookupTokenFor, needsSessionToken, needsSessionLookupToken, withoutTokens, withSavedTokenURL, withoutLocalKeys, isAbsoluteURL } from '../../services/tokenScope'
-import { buildAttributionHeaders, buildConfigSnapshot, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
+import { buildAttributionHeaders, buildConfigSnapshot, getRerunParent, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
 import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
 import { decideNewProjectGate, getOwnersToken } from '../../common/mapProjects'
 import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, getAvailableOwner, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, isLoggedIn, signInWait } from '../../common/utils';
@@ -164,6 +164,8 @@ import '../common/ResizablePanel.scss'
 // }
 
 const NEW_PROJECT_BLOCK_ERROR_CODES = {access: 'mapper_access_denied', projects_not_entitled: 'mapper_projects_not_entitled', projects: 'mapper_projects_limit_reached'}
+// How many of a project's newest runs a new run looks through for the run it re-runs
+const RERUN_PARENT_LOOKBACK = 25
 const MAPPER_QUOTA_SURFACE = {match_operations: 'auto_match', ai_assistant_calls: 'auto_match', projects: 'new_project', rows: 'import'}
 
 // Raw, so a failed or throttled read settles and isn't kept.
@@ -2291,13 +2293,31 @@ const MapProject = () => {
   // before — the ref stays null and the run proceeds with per-row calls
   // falling back to 'mapper-ui-manual'; run-creation telemetry must never
   // block matching on its own.
+  // The run a new run re-runs: the newest recent run that already had all its rows.
+  // Not found, or the lookup failed: the run starts a chain of its own.
+  const findRerunParent = async (rowIndexes, isStopped) => {
+    try {
+      const request = APIService.new().overrideURL(project.url).appendToUrl('auto-match-runs/').request(
+        'GET', null, null, {query: {verbose: true, limit: RERUN_PARENT_LOOKBACK}, handlesThrottle: true, isCancelled: isStopped, timeout: LIGHT_REQUEST_TIMEOUT_MS})
+      const outcome = await untilCancelled(request, isStopped)
+      return outcome.settled ? getRerunParent(outcome.value?.data, rowIndexes) : null
+    } catch {
+      return null
+    }
+  }
+
   const createAutomatchRun = async (selectedAlgos, intendedRows) => {
     automatchRunRef.current = null
     if(!project?.url || !intendedRows?.length) return
     const withAI = Boolean(inAIAssistantGroup && autoRunAIAnalysis)
+    const rowIndexes = map(intendedRows, '__index')
+    const isStopped = getRunStopCheck()
+    const parentRun = await findRerunParent(rowIndexes, isStopped)
+    if(isStopped()) return
     const body = {
       intended_rows: intendedRows.length,
-      trigger_source: 'ui-auto-match',
+      trigger_source: parentRun ? 'ui-rerun-row' : 'ui-auto-match',
+      ...(parentRun ? {parent_run: parentRun.id} : {}),
       config_snapshot: buildConfigSnapshot({
         selectedAlgos,
         encoderModel,
@@ -2306,6 +2326,7 @@ const MapProject = () => {
         template: withAI ? getPromptTemplateRef() : null,
         // null: the template's default model (only staff pick one)
         aiModel: withAI ? (getRequestedAIModel()?.id || null) : null,
+        rowIndexes,
       }),
     }
     try {
@@ -2313,7 +2334,6 @@ const MapProject = () => {
       // wait for an answer. Nothing else is retried: after a 502 or a timeout
       // the run may exist already, and a retry would open a second one
       // (ocl_issues#2849).
-      const isStopped = getRunStopCheck()
       const request = requestWithCapacityRetry(
         () => APIService.new().overrideURL(project.url).appendToUrl('auto-match-runs/').request('POST', body, null, {handlesThrottle: true, isCancelled: isStopped, timeout: LIGHT_REQUEST_TIMEOUT_MS}),
         {maxWaitMs: INTERACTIVE_WAIT_CAP_MS, isCancelled: isStopped, isRetryable: () => false, onCapacity: noteCapacity}

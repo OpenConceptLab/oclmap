@@ -19,6 +19,8 @@ import {
   matchesOnOCL,
   buildConfigSnapshot,
   summarizeRunCompletion,
+  toRowRanges,
+  getRerunParent,
   REQUEST_SOURCE,
   REQUEST_SOURCE_HEADER,
   EVENT_METADATA_HEADER,
@@ -305,4 +307,35 @@ test('buildConfigSnapshot leaves out every token', () => {
   })
   assert.deepEqual(snapshot.algorithms, [{id: 'custom-1', type: 'custom', url: 'https://match.example.com/'}])
   assert.equal(JSON.stringify(snapshot).includes('"token"'), false)
+})
+
+test('toRowRanges: compacts sorted, de-duplicated indexes into inclusive ranges', () => {
+  assert.deepEqual(toRowRanges([8, 0, 2, 1, 5, 7, 2]), [[0, 2], [5, 5], [7, 8]])
+  assert.deepEqual(toRowRanges([]), [])
+  assert.deepEqual(toRowRanges(undefined), [])
+  assert.deepEqual(toRowRanges([3, null, 'x', 4]), [[3, 4]])
+})
+
+test('buildConfigSnapshot: keeps the run rows as row_ranges', () => {
+  assert.deepEqual(buildConfigSnapshot({ rowIndexes: [4, 2, 3] }).row_ranges, [[2, 4]])
+  assert.deepEqual(buildConfigSnapshot().row_ranges, [])
+})
+
+test('getRerunParent: the newest run that already had every row', () => {
+  const runs = [
+    { id: 30, config_snapshot: { row_ranges: [[0, 4]] } },
+    { id: 20, config_snapshot: { row_ranges: [[0, 9], [20, 29]] } },
+    { id: 10, config_snapshot: { row_ranges: [[0, 99]] } },
+  ]
+  assert.equal(getRerunParent(runs, [1, 3]).id, 30)
+  assert.equal(getRerunParent(runs, [3, 25]).id, 20)
+  assert.equal(getRerunParent(runs, [3, 15]).id, 10)
+  assert.equal(getRerunParent(runs, [3, 100]), null)
+})
+
+test('getRerunParent: a run saved without row_ranges is never a parent', () => {
+  const runs = [{ id: 2, config_snapshot: {} }, { id: 1 }, { id: 3, config_snapshot: { row_ranges: [] } }]
+  assert.equal(getRerunParent(runs, [0]), null)
+  assert.equal(getRerunParent(null, [0]), null)
+  assert.equal(getRerunParent([{ id: 1, config_snapshot: { row_ranges: [[0, 5]] } }], []), null)
 })
