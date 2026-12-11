@@ -21,6 +21,8 @@ import {
   summarizeRunCompletion,
   toRowRanges,
   getRerunParent,
+  findRerunParent,
+  MAX_ROW_RANGES,
   REQUEST_SOURCE,
   REQUEST_SOURCE_HEADER,
   EVENT_METADATA_HEADER,
@@ -338,4 +340,31 @@ test('getRerunParent: a run saved without row_ranges is never a parent', () => {
   assert.equal(getRerunParent(runs, [0]), null)
   assert.equal(getRerunParent(null, [0]), null)
   assert.equal(getRerunParent([{ id: 1, config_snapshot: { row_ranges: [[0, 5]] } }], []), null)
+})
+
+test('toRowRanges: null past MAX_ROW_RANGES, so a scattered run keeps no rows', () => {
+  const everyOther = count => Array.from({ length: count }, (_, i) => i * 2)
+  assert.equal(toRowRanges(everyOther(MAX_ROW_RANGES)).length, MAX_ROW_RANGES)
+  assert.equal(toRowRanges(everyOther(MAX_ROW_RANGES + 1)), null)
+  assert.equal(buildConfigSnapshot({ rowIndexes: everyOther(MAX_ROW_RANGES + 1) }).row_ranges, null)
+  assert.equal(getRerunParent([{ id: 1, config_snapshot: { row_ranges: null } }], [0]), null)
+})
+
+const runsResponse = { data: [{ id: 7, config_snapshot: { row_ranges: [[0, 9]] } }] }
+
+test('findRerunParent: picks the parent from the fetched runs', async () => {
+  assert.equal((await findRerunParent({ fetchRuns: () => Promise.resolve(runsResponse), rowIndexes: [2, 3] })).id, 7)
+  assert.equal(await findRerunParent({ fetchRuns: () => Promise.resolve(runsResponse), rowIndexes: [12] }), null)
+})
+
+test('findRerunParent: a failed, throwing or unexpected lookup gives no parent', async () => {
+  assert.equal(await findRerunParent({ fetchRuns: () => Promise.reject(new Error('502')), rowIndexes: [2] }), null)
+  assert.equal(await findRerunParent({ fetchRuns: () => { throw new Error('no url') }, rowIndexes: [2] }), null)
+  assert.equal(await findRerunParent({ fetchRuns: () => Promise.resolve({ data: { detail: 'x' } }), rowIndexes: [2] }), null)
+  assert.equal(await findRerunParent({ fetchRuns: () => Promise.resolve(undefined), rowIndexes: [2] }), null)
+})
+
+test('findRerunParent: a stopped run stops waiting for the lookup', async () => {
+  const parent = await findRerunParent({ fetchRuns: () => new Promise(() => {}), rowIndexes: [2], isStopped: () => true })
+  assert.equal(parent, null)
 })

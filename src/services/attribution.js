@@ -20,6 +20,7 @@
 
 import isFunction from 'lodash/isFunction.js'
 import { withoutTokens } from './tokenScope.js'
+import { untilCancelled } from './capacity.js'
 
 export const REQUEST_SOURCE = {
   AUTOMATCH: 'automatch',
@@ -138,9 +139,14 @@ export const buildConfigSnapshot = ({
   row_ranges: toRowRanges(rowIndexes),
 })
 
+// Past this many ranges a run's rows aren't kept: it can't be a re-run's parent, and
+// every run start, which reads the newest runs, stays light.
+export const MAX_ROW_RANGES = 500
+
 /**
  * Compact row indexes into sorted, inclusive [start, end] ranges:
  * [0, 1, 2, 5, 7, 8] -> [[0, 2], [5, 5], [7, 8]].
+ * Null when that needs more than MAX_ROW_RANGES ranges.
  */
 export const toRowRanges = (rowIndexes = []) => {
   const sorted = [...new Set((rowIndexes || []).filter(Number.isInteger))].sort((a, b) => a - b)
@@ -152,7 +158,7 @@ export const toRowRanges = (rowIndexes = []) => {
     else
       ranges.push([index, index])
   })
-  return ranges
+  return ranges.length > MAX_ROW_RANGES ? null : ranges
 }
 
 // ranges are sorted and don't overlap, so a binary search finds the one that could hold index
@@ -184,6 +190,19 @@ export const getRerunParent = (runs, rowIndexes = []) => {
     const ranges = run?.config_snapshot?.row_ranges
     return run?.id && Array.isArray(ranges) && ranges.length && rowIndexes.every(index => rangesInclude(ranges, index))
   }) || null
+}
+
+/**
+ * Fetch a project's newest runs with `fetchRuns` (a promise of the API response) and
+ * pick the parent of a run of `rowIndexes`. Null when the fetch fails or is stopped.
+ */
+export const findRerunParent = async ({ fetchRuns, rowIndexes = [], isStopped = () => false } = {}) => {
+  try {
+    const outcome = await untilCancelled(fetchRuns(), isStopped)
+    return outcome.settled ? getRerunParent(outcome.value?.data, rowIndexes) : null
+  } catch {
+    return null
+  }
 }
 
 /**
