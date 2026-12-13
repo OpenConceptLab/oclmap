@@ -256,6 +256,9 @@ export const requestWithCapacityRetry = async (send, {
     try {
       response = await send(attempts - 1)
     } catch (err) {
+      // It waited for a sign-in, and wasn't sent as the run was stopped meanwhile.
+      if(err?.cancelled)
+        return cancelled()
       lastError = err
       reportCapacity(err?.response)
       if(err?.response?.status === 429) {

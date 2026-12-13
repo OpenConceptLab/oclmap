@@ -78,17 +78,17 @@ const Sort = ({ selected, onSort }) => {
         onClose={() => setAnchorEl(false)}
       sx={{'.MuiPaper-root': {backgroundColor: 'surface.n94'}}}
       >
-        <ListItemButton id='sort_by_unified' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('rerank_score')} selected={selected === 'rerank_score'}>
+        <ListItemButton id='sort_by_unified' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('rerank_score')} selected={selected === 'rerank_score'}>
           <ListItemText primary={t('map_project.sort_by_unified_score')} />
         </ListItemButton>
-        <ListItemButton id='sort_by_raw_score' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('algo_score')} selected={selected === 'algo_score'}>
+        <ListItemButton id='sort_by_raw_score' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('algo_score')} selected={selected === 'algo_score'}>
           <ListItemText primary={t('map_project.sort_by_raw_algo_score')} />
         </ListItemButton>
         <Divider />
-        <ListItemButton id='sort_by_id' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('id')} selected={selected === 'id'}>
+        <ListItemButton id='sort_by_id' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('id')} selected={selected === 'id'}>
           <ListItemText primary={t('map_project.concept_id')} />
         </ListItemButton>
-        <ListItemButton id='sort_by_name' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('display_name')} selected={selected === 'display_name'}>
+        <ListItemButton id='sort_by_name' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('display_name')} selected={selected === 'display_name'}>
           <ListItemText primary={t('concept.display_name')} />
         </ListItemButton>
     </Menu>
@@ -119,15 +119,15 @@ const Group = ({ selected, onGroup, hasAIAnalysis }) => {
         onClose={() => setAnchorEl(false)}
       sx={{'.MuiPaper-root': {backgroundColor: 'surface.n94'}}}
       >
-        <ListItemButton id='group_by_quality' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('quality')} selected={selected === 'quality'}>
+        <ListItemButton id='group_by_quality' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('quality')} selected={selected === 'quality'}>
           <ListItemText primary={t('map_project.group_by_match_quality')} />
         </ListItemButton>
-        <ListItemButton id='group_by_algorithm' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('algorithm')} selected={selected === 'algorithm'}>
+        <ListItemButton id='group_by_algorithm' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('algorithm')} selected={selected === 'algorithm'}>
           <ListItemText primary={t('map_project.algorithm')} />
         </ListItemButton>
         {
           hasAIAnalysis &&
-            <ListItemButton id='group_by_ai_analysis' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {outline: 'none', textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('ai_analysis')} selected={selected === 'ai_analysis'}>
+            <ListItemButton id='group_by_ai_analysis' sx={{padding: '4px 10px', '&:hover': {color: 'inherit'}, '&:focus': {textDecoration: 'none', color: 'inherit'}}} onClick={() => onClick('ai_analysis')} selected={selected === 'ai_analysis'}>
               <ListItemText primary={t('map_project.group_by_ai_analysis')} />
             </ListItemButton>
         }
@@ -397,6 +397,8 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
   // then the legacy concept_id/id. The resolved code is matched against
   // ConceptDefinition.reference.code in Concept.jsx for highlighting.
   const isRecommendInProgress = rowStage?.recommend === 0
+  // A call that ended without a result has nothing to show.
+  const isAnalysisOpen = Boolean(openAIAnalysis) && (isRecommendInProgress || analysisCount > 0)
   const prevAnalysisCountRef = React.useRef(0)
   const prevIsInProgressRef = React.useRef(false)
   React.useEffect(() => {
@@ -642,7 +644,7 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
                 onPromptTemplateChange={onPromptTemplateChange}
                 canSelectModel={canSelectAIModel}
                 hasExistingAnalysis={analysisCount > 0}
-                isAnalysisOpen={Boolean(openAIAnalysis)}
+                isAnalysisOpen={isAnalysisOpen}
                 onViewExistingAnalysis={() => setOpenAIAnalysis(true)}
                 disabled={!areAlgoRun}
                 isInProgress={isRecommendInProgress}
@@ -724,7 +726,7 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
                 rightControl={getRightControls()}
                 analysis={analysis}
                 showAnalysis
-                openAnalysis={Boolean(openAIAnalysis)}
+                openAnalysis={isAnalysisOpen}
                 onCloseAnalysis={() => setOpenAIAnalysis(false)}
                 isInProgress={isRecommendInProgress}
                 showAlgo
@@ -825,7 +827,7 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
                     rightControl={getRightControls()}
                     analysis={analysis}
                     showAnalysis
-                    openAnalysis={Boolean(openAIAnalysis)}
+                    openAnalysis={isAnalysisOpen}
                     onCloseAnalysis={() => setOpenAIAnalysis(false)}
                     isInProgress={isRecommendInProgress}
                     showAlgo
@@ -916,7 +918,7 @@ const Candidates = ({rowIndex, rowState, conceptCache, targetCanonical, targetRe
                         rightControl: getRightControls(),
                         analysis: analysis,
                         showAnalysis: true,
-                        openAnalysis: Boolean(openAIAnalysis),
+                        openAnalysis: isAnalysisOpen,
                         onCloseAnalysis: () => setOpenAIAnalysis(false),
                         isInProgress: isRecommendInProgress
                       } :

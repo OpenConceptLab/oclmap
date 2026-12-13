@@ -1,4 +1,4 @@
-export const PRODUCTION_TERMBROWSER_URL = 'https://app.v3.openconceptlab.org'
+export const PRODUCTION_TERMBROWSER_URL = 'https://app.openconceptlab.org'
 
 const OFFICIAL_MAPPER_ORIGIN = /^https:\/\/map\.([a-z]+\.)*openconceptlab\.org$/
 
@@ -9,7 +9,7 @@ export const resolveIntegratedV3URL = (configured, origin) => {
   if(url)
     return url
   if(OFFICIAL_MAPPER_ORIGIN.test(origin || ''))
-    return origin.replace('//map.', '//app.v3.')
+    return origin.replace('//map.', '//app.')
   return ''
 }
 

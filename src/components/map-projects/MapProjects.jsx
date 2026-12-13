@@ -31,13 +31,16 @@ import ContentCopy from '@mui/icons-material/ContentCopy';
 import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 
 import APIService from '../../services/APIService'
-import { getCurrentUser, getMapperPreview, getNewProjectBlockReason, refreshCurrentUserCapabilitiesCache } from '../../common/utils'
+import { getCurrentUser, getMapperPreview, getNewProjectBlockReason, refreshCurrentUserCapabilitiesCache, refreshCapabilitiesAndAIAssistantUsage } from '../../common/utils'
 
+import { useProjectOwners } from '../common/useCapabilityNote'
 import OwnerIcon from '../common/OwnerIcon'
 import NoResults from '../search/NoResults';
 import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import PreviewLimitDialog from './PreviewLimitDialog'
+import LimitNotice from '../common/LimitNotice.jsx'
 import QuotaDialog from '../common/QuotaDialog'
+import { fetchNewProjectNotice } from '../common/useCapabilityNote'
 
 const NEW_PROJECT_BLOCK_ERROR_CODES = {access: 'mapper_access_denied', projects_not_entitled: 'mapper_projects_not_entitled'}
 
@@ -62,15 +65,17 @@ const onSampleSpreadsheetClick = event => {
 }
 
 const MapProjects = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const history = useHistory()
 
   const user = getCurrentUser()
   const [, setQuotaCacheVersion] = React.useState(0)
   const refreshMapperQuotaCache = React.useCallback(() => {
-    refreshCurrentUserCapabilitiesCache(() => setQuotaCacheVersion(version => version + 1))
+    const onChange = () => setQuotaCacheVersion(version => version + 1)
+    refreshCapabilitiesAndAIAssistantUsage({onCapabilities: onChange, onUsage: onChange})
   }, [])
   React.useEffect(() => { refreshMapperQuotaCache() }, [])
+  const projectOwners = useProjectOwners()
   const [newProjectBlock, setNewProjectBlock] = React.useState(null)
   const [checkingNewProject, setCheckingNewProject] = React.useState(false)
   const [loading, setLoading] = React.useState([])
@@ -99,11 +104,20 @@ const MapProjects = () => {
     fetchProjects()
   }, [])
 
+  // Says why a new project can't start, with the API's notice if it sends one.
+  const showNewProjectBlock = reason => {
+    setCheckingNewProject(true)
+    fetchNewProjectNotice(reason, i18n.language).then(notice => {
+      setCheckingNewProject(false)
+      setNewProjectBlock({reason, notice})
+    })
+  }
+
   // MapProject sends a blocked /map-projects/new here: show the same dialog once.
   React.useEffect(() => {
     const reason = history.location.state?.newProjectBlock
     if(reason) {
-      setNewProjectBlock({reason})
+      showNewProjectBlock(reason)
       history.replace({...history.location, state: undefined})
     }
   }, [])
@@ -117,22 +131,23 @@ const MapProjects = () => {
 
   const startNewProject = templateURL => {
     const goToNewProject = () => history.push(templateURL ? `/map-projects/new?templateFrom=${encodeURIComponent(templateURL)}` : '/map-projects/new')
-    const reasonFromCache = () => getNewProjectBlockReason(getMapperPreview())
-    const showBlock = reason => setNewProjectBlock({reason})
+    // Until the API's answer is in, the new project's page decides.
+    const reasonFromCache = () => projectOwners === undefined ? null : getNewProjectBlockReason(getMapperPreview(), projectOwners)
 
     const cachedReason = reasonFromCache()
     if(cachedReason) {
-      showBlock(cachedReason)
+      showNewProjectBlock(cachedReason)
       return
     }
     setCheckingNewProject(true)
     refreshCurrentUserCapabilitiesCache(() => {
-      setCheckingNewProject(false)
       const reason = reasonFromCache()
-      if(reason)
-        showBlock(reason)
-      else
-        goToNewProject()
+      if(reason) {
+        showNewProjectBlock(reason)
+        return
+      }
+      setCheckingNewProject(false)
+      goToNewProject()
     })
   }
 
@@ -347,6 +362,8 @@ const MapProjects = () => {
         </Paper>
       </Paper>
       {
+        newProjectBlock?.notice ?
+          <LimitNotice open onClose={() => setNewProjectBlock(null)} notice={newProjectBlock.notice} errorCode='mapper_projects_limit_reached' /> :
         newProjectBlock?.reason === 'projects' ?
           <QuotaDialog
             open

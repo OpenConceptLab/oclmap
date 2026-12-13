@@ -49,7 +49,6 @@ import chunk from 'lodash/chunk'
 import get from 'lodash/get'
 import omit from 'lodash/omit'
 import omitBy from 'lodash/omitBy'
-import reject from 'lodash/reject'
 import uniq from 'lodash/uniq'
 import compact from 'lodash/compact'
 import keyBy from 'lodash/keyBy'
@@ -69,11 +68,13 @@ import pick from 'lodash/pick'
 
 import { OperationsContext } from '../app/LayoutContext';
 
-import APIService, { isTransientNetworkError, retryWithBackoff } from '../../services/APIService';
+import APIService, { getThrottlingDetails, isTransientNetworkError, retryWithBackoff } from '../../services/APIService';
 import { matchToken, lookupTokenFor, needsSessionToken, needsSessionLookupToken, withoutTokens, withSavedTokenURL, withoutLocalKeys, isAbsoluteURL } from '../../services/tokenScope'
-import { buildAttributionHeaders, buildConfigSnapshot, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
+import { buildAttributionHeaders, buildConfigSnapshot, findRerunParent, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
 import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
-import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, downloadObject, currentUserToken, refreshCurrentUserCapabilitiesCache } from '../../common/utils';
+import { decideNewProjectGate, getOwnersToken } from '../../common/mapProjects'
+import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, getAvailableOwner, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, isLoggedIn, signInWait } from '../../common/utils';
+import { withoutAIAssistantUsage } from '../../common/aiAssistantUsage';
 import { WHITE, SURFACE_COLORS, TEXT_GRAY } from '../../common/colors';
 
 import { useDoubleClick } from '../common/useDoubleClick'
@@ -84,15 +85,17 @@ import { buildPanelPayload } from './openConceptPanel'
 import LoaderDialog from '../common/LoaderDialog'
 import Error403 from '../errors/Error403'
 import { HEADERS, SEMANTIC_SEARCH_HEADERS, ROW_STATES, VIEWS, DECISION_TABS, ROW_STAGES, PROMPTS_KEY_DEFAULT, PROMPTS_ACTION_TYPE_DEFAULT, SCORES_COLOR } from './constants'
-import { updateColumnState, resuggestColumns, applyTemplateColumns } from './columnSuggestions'
+import { updateColumnState, resuggestColumns, applyTemplateColumns, getMissingRequired, getColumnHeader, toRestoredColumn } from './columnSuggestions'
 import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
 import DataGridControls from './DataGridControls'
-import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, spendsMatchQuota, shouldStopAIStep, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
-import { aiOnByDefault, getMaxRunRows, getMapperSettings } from '@openconceptlab/oclmap-extensions'
-import { createAutosaveScheduler, createLatestSender, saveOnLeave, trackSave, whenSaved, installUnloadGuard } from './autosave'
-import { blockLeaving, continueLeaving, createRunClosers, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
+import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, getBridgeToLoad, spendsMatchQuota, shouldStopAIStep, createAILimit, getCancelledAIStage, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
+import { aiOnByDefault, getMaxRunRows, getMapperSettings, getProjectUser } from '@openconceptlab/oclmap-extensions'
+import { createAutosaveScheduler, createLatestSender, hasSaveInFlight, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
+import { blockLeaving, continueLeaving, createEditTracker, createRunClosers, getRunLeaveMessageKey, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
+import { editProposed, getColumnsSnapshot } from './unsavedEdits'
+import { getAlgosForRelease, toSelectedAlgo } from './selectedAlgos'
 import MatchSummaryCard from './MatchSummaryCard'
 import MappingDecisionResult from './MappingDecisionResult'
 import DecisionSelector from './DecisionSelector'
@@ -111,19 +114,30 @@ import AutoMatchDialog from './AutoMatchDialog'
 import PreviewLimitDialog from './PreviewLimitDialog'
 import QuotaDialog from '../common/QuotaDialog'
 import { getQuotaError } from '../common/quotaErrors'
+import LimitNotice from '../common/LimitNotice.jsx'
+import { EditLockContext, LockMark, LockTooltip } from '../common/NoticeLock'
+import useResourceNotice from '../common/useResourceNotice'
+import { createReadOnlyLock } from './readOnlyLock'
+import { fitsStrip, forRows, toLimitRefusal } from '../common/limitNotice.js'
+import { useOwnerAccess, useProjectOwners } from '../common/useCapabilityNote'
 import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
-import { getPreviewLimitError, isAIPreviewLimitError } from './previewLimits'
+import { getPreviewLimitError, isAIPreviewLimitError, isPreviewLimitError } from './previewLimits'
+import { fetchNewProjectNotice } from '../common/useCapabilityNote'
 import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
 import { getAIAssistantChoices, getModelUsed, getPromptTemplateKey, createLatestRequestGate } from './aiVisibility'
 import { DEFAULT_ENCODER_MODEL } from './rerankerModels'
-import { normalizeAlgorithmInvocation, hasSuccessfulAlgorithmResponse, getAlgorithmStagesFromResponses, lookupStatusRank, buildRecommendableConceptEntry, stripConstantClassAndDatatype, buildLookupConceptUrl, serializeCandidates, toStoredRowMatchState } from './normalizers'
+import { normalizeAlgorithmInvocation, hasSuccessfulAlgorithmResponse, getAlgorithmStagesFromResponses, lookupStatusRank, buildRecommendableConceptEntry, buildRerankRow, conceptDefHasUsableName, stripConstantClassAndDatatype, buildLookupConceptUrl, serializeCandidates, toStoredRowMatchState } from './normalizers'
 import { createLookupSession, LOOKUP_NOT_FOUND } from './lookupSession'
 import { parseConceptKey } from './conceptKey'
 import { normalizeLookupConfig } from './lookupConfigFields'
-import { getDeclaredLocales, getDefaultTargetRepoVersion, getProjectTargetRepoVersion, getSavedTargetRepoVersion, getTargetRepoVersionFromUrl, getTargetRepoVersionId } from './projectTargetRepo'
+import { getDeclaredLocales, getDefaultTargetRepoVersion, getProjectTargetRepoVersion, getSavedTargetRepoVersion, getTargetRepoState, getTargetRepoVersionFromUrl, getTargetRepoVersionId, getVersionsFromResponse } from './projectTargetRepo'
 import { buildBridgeTargetDownloadEntries, buildQualityRowViews, conceptBelongsToTargetRepo, conceptForMapping, findTargetRowView, formatBridgeTargetDownloadEntry, resolveAICandidateID, getScoreDetails, getAIAnalysisCandidateIDs, getAIIndicatorTooltip, withCachedConcept, withCandidateNames, buildMatchEntries, restoredNote, withOwnNames, withSavedMatch } from './viewBuilders.js'
 import { formatClockTime, getCapacityWaitLabel, mergeCapacityWaits } from './rowProgress.js'
+import { createLatestRead, getRetryAt, isSameTargetRepo, settleRepoRead } from './targetReads'
+import { createProjectLogsLoader, mergeSavedLogs, savedLogsFromResult } from './projectLogSync'
+import { withSavedOwner } from './projectOwner'
+import { createMappedSourcesReader, MAPPED_SOURCES_PAGE_SIZE, probeBridgeMappedSources } from './mappedSources'
 
 import './MapProject.scss'
 import '../common/ResizablePanel.scss'
@@ -150,17 +164,37 @@ import '../common/ResizablePanel.scss'
 // }
 
 const NEW_PROJECT_BLOCK_ERROR_CODES = {access: 'mapper_access_denied', projects_not_entitled: 'mapper_projects_not_entitled', projects: 'mapper_projects_limit_reached'}
+// How many of a project's newest runs a new run looks through for the run it re-runs
+const RERUN_PARENT_LOOKBACK = 25
+// A run waits this long at most to find the run it re-runs, then starts unlinked
+const RERUN_PARENT_LOOKUP_TIMEOUT_MS = 5 * 1000
 const MAPPER_QUOTA_SURFACE = {match_operations: 'auto_match', ai_assistant_calls: 'auto_match', projects: 'new_project', rows: 'import'}
 
+// Raw, so a failed or throttled read settles and isn't kept.
+const fetchMappedSourcesPage = (url, page) => APIService.new().overrideURL(url).appendToUrl('mapped-sources/').get(null, null, {
+  excludeSelf: false, brief: true, limit: MAPPED_SOURCES_PAGE_SIZE, offset: (page - 1) * MAPPED_SOURCES_PAGE_SIZE, page
+}, true)
+
 const MapProject = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { toggles, setAlert: baseSetAlert, setProjectRowSearch } = React.useContext(OperationsContext);
-  const user = getCurrentUser()
+  const signedInUser = getCurrentUser()
   const [mapperQuotaCacheVersion, setMapperQuotaCacheVersion] = React.useState(0)
-  const refreshMapperQuotaCache = React.useCallback(() => {
-    refreshCurrentUserCapabilitiesCache(() => setMapperQuotaCacheVersion(version => version + 1))
+  const [, setAIAssistantUsageVersion] = React.useState(0)
+  // {usage: false} skips asking the OCL AI Assistant, when its reply already
+  // carried the usage (OpenConceptLab/ocl_online#641). The report asked for is
+  // the open project's.
+  const usageProjectIdRef = React.useRef(null)
+  const refreshMapperQuotaCache = React.useCallback(({usage = true} = {}) => {
+    refreshCapabilitiesAndAIAssistantUsage({
+      onCapabilities: () => setMapperQuotaCacheVersion(version => version + 1),
+      onUsage: () => setAIAssistantUsageVersion(version => version + 1),
+      usage,
+      project: usageProjectIdRef.current,
+    })
   }, [])
   const params = useParams()
+  usageProjectIdRef.current = params.projectId
   const history = useHistory()
   const location = useLocation()
   const templateFromProjectURL = React.useMemo(() => {
@@ -169,6 +203,18 @@ const MapProject = () => {
   }, [location.search])
 
   const bridgeRef = React.useRef()
+  // In state, so that the page shows BridgeMatch's answer, which comes only once it has loaded.
+  // It sets its ref on every render, so null alone doesn't mean that it's gone.
+  const [canBridge, setCanBridge] = React.useState(false)
+  const setBridgeMatch = React.useCallback(bridgeMatch => {
+    bridgeRef.current = bridgeMatch
+    if(bridgeMatch)
+      setCanBridge(Boolean(bridgeMatch.canBridge()))
+  }, [])
+  React.useEffect(() => {
+    if(!bridgeRef.current)
+      setCanBridge(false)
+  })
   // Column mapping of the project being copied, applied to the next upload.
   const templateColumnsRef = React.useRef([])
   const facetsRequestsRef = React.useRef({})
@@ -176,7 +222,22 @@ const MapProject = () => {
   // project state
   const [project, setProject] = React.useState(null)
   const [name, setName] = React.useState('')
-  const [owner, setOwner] = React.useState(user?.url)
+  const [owner, setOwner] = React.useState(signedInUser?.url)
+  // What the API gives the person on the project's owner, not on their own
+  // account, when it gives anything: `user` is the person as they are on this
+  // project (getProjectUser, OpenConceptLab/ocl_online#654). A saved project goes
+  // by the owner it has.
+  const projectOwnerURL = project?.owner_url || (params.projectId ? `/${params.ownerType}/${params.owner}/` : owner)
+  // asked again with each new count, and each time the AutoMatch dialog opens
+  const [ownerAccessAsked, setOwnerAccessAsked] = React.useState(0)
+  const ownerAccess = useOwnerAccess(projectOwnerURL, `${mapperQuotaCacheVersion}.${ownerAccessAsked}`)
+  const user = getProjectUser({user: signedInUser, ownerAccess, isSaved: Boolean(params.projectId)})
+  const isOwnerPending = ownerAccess === undefined
+  // asked again when a sign-in renewed on this page changes the token, not
+  // while it's briefly empty
+  const ownersTokenRef = React.useRef(null)
+  ownersTokenRef.current = getOwnersToken(ownersTokenRef.current, currentUserToken())
+  const projectOwners = useProjectOwners(ownersTokenRef.current)
   const [description, setDescription] = React.useState('')
   const [file, setFile] = React.useState(false)
   const [data, setData] = React.useState(false)
@@ -207,6 +268,9 @@ const MapProject = () => {
   const [appliedFacets, setAppliedFacets] = React.useState({});
   const [searchResponse, setSearchResponse] = React.useState({});
   const [algosSelected, setAlgosSelected] = React.useState([])
+  // Once the algorithms are someone's choice, OCL Semantic is no longer selected by
+  // default (OpenConceptLab/ocl_online#841). A saved or copied project's already are.
+  const algosChosenRef = React.useRef(Boolean(params.projectId || templateFromProjectURL))
   const [notes, setNotes] = React.useState({})
   const [mapTypes, setMapTypes] = React.useState({})
   const [proposed, setProposed] = React.useState({})
@@ -260,12 +324,25 @@ const MapProject = () => {
   // The row a bridge $match is for, set around the call into the Bridge Match
   // component (see getBridgeMatchService).
   const bridgeCallContextRef = React.useRef(null)
-  // ai_assistant.calls is a one-time allowance (no reset, R2) - once exhausted it
-  // stays exhausted for the rest of the session, so this is never reset per-run.
-  const aiQuotaExhaustedRef = React.useRef(false);
+  // The limit the current run's AI step met, if any. Each run has its own: a
+  // limit can renew or be raised while the project is open.
+  const aiLimitRef = React.useRef(createAILimit());
+  // each row's AI requests in flight, so one that's cancelled leaves the row to the others
+  const aiRowRequestsRef = React.useRef({});
+  // What a limit did to the AI step, in a strip until it's closed: above the
+  // rows for a run, or a row asked for from the table, and in its panel for a
+  // row asked for there ({rowIndex: notice}). Each row it skipped shows it in
+  // the table.
+  const [aiNotice, setAINotice] = React.useState(null)
+  const [aiRowNotices, setAIRowNotices] = React.useState({})
+  const closeAIRowNotice = index => setAIRowNotices(prev => omit(prev, index))
   // Consecutive rows whose AI step failed for a reason other than quota. Reset
   // at the start of each run's AI step (see shouldStopAIStep).
   const aiFailuresInARowRef = React.useRef(0);
+  // Single-row AI calls in flight, and whether any overlapped since none were
+  // (OpenConceptLab/ocl_online#641).
+  const singleAICallsInFlightRef = React.useRef(0);
+  const singleAICallsOverlappedRef = React.useRef(false);
   const isBulkMatchRunningRef = React.useRef(false);
   // A run that hits a preview limit mid-way stops sending $match but still
   // finishes (rerank, AI, autosave) - unlike abortRef, which is the user's Stop.
@@ -290,7 +367,7 @@ const MapProject = () => {
   const ownNavigationRef = React.useRef(false)
   const refreshRowStageSnapshotRef = React.useRef({});
 
-  const [previewLimit, setPreviewLimit] = React.useState(null) // {errorCode} or null
+  const [previewLimit, setPreviewLimit] = React.useState(null) // {errorCode, capability, owner, notice, detail, readOnly, phase} or null
   const previewLimitQuota = previewLimit ? getQuotaError({error_code: previewLimit.errorCode}) : null
 
   const [row, setRow] = React.useState(false)
@@ -306,6 +383,13 @@ const MapProject = () => {
   const [scoreBucketSortBy, setScoreBucketSortBy] = React.useState('desc')
 
   const [matchDialog, setMatchDialog] = React.useState(false)
+  // An organization's counts are shared with its members, so they're asked for
+  // again each time the AutoMatch dialog opens on its project. Only the
+  // organization's: the person's own stay as their tabs keep them.
+  React.useEffect(() => {
+    if(matchDialog && ownerAccess)
+      setOwnerAccessAsked(asked => asked + 1)
+  }, [matchDialog])
   const [autoRetrieveCandidates, setAutoRetrieveCandidates] = React.useState(true)
   const [showItem, setShowItem] = React.useState(false)
   const [autoMatchScope, setAutoMatchScope] = React.useState('unmapped')
@@ -319,8 +403,19 @@ const MapProject = () => {
   const logsRef = React.useRef({})
   const projectLogsRef = React.useRef([])
   // A saved project's logs load after it opens. Until they have, AutoMatch
-  // can't tell a project's first run from a later one.
-  const projectLogsLoadedRef = React.useRef(!params.projectId)
+  // can't tell a project's first run from a later one, and the page sends no
+  // log: the API would replace the saved one with the page's entries alone
+  // (OpenConceptLab/ocl_issues#3068).
+  const projectLogsLoaderRef = React.useRef(null)
+  if(!projectLogsLoaderRef.current)
+    projectLogsLoaderRef.current = createProjectLogsLoader({
+      loaded: !params.projectId,
+      read: (url, isCancelled) => readProjectLogs(url, isCancelled),
+      onLoaded: (saved, {url, send}) => onProjectLogsLoaded(saved, url, send)
+    })
+  React.useEffect(() => {
+    projectLogsLoaderRef.current.opened(params.projectId ? ['', params.ownerType, params.owner, 'map-projects', params.projectId, ''].join('/') : null)
+  }, [])
   const autoMatchAIDefaultAppliedRef = React.useRef(false)
   const configSnapshotOnOpenRef = React.useRef(null)
   const getConfigurationSnapshotRef = React.useRef(null)
@@ -337,10 +432,36 @@ const MapProject = () => {
   const autosaveSchedulerRef = React.useRef(null)
   // Set when a save fails, cleared when one succeeds: the change is still unsaved.
   const lastSaveFailedRef = React.useRef(false)
+  // Set while the project is read-only (OpenConceptLab/ocl_online#424): the API
+  // refuses every save, so nothing autosaves or saves on leave. A save that
+  // goes through clears it. readOnlyLockRef keeps it (createReadOnlyLock),
+  // with the strip at the top of the project: {notice, detail}, or null.
+  const readOnlyRef = React.useRef(false)
+  const [isReadOnly, setIsReadOnly] = React.useState(false)
+  const [projectNotice, setProjectNotice] = React.useState(null)
+  // Renews a lookup of the notices route in flight (useResourceNotice): after a refusal
+  const renewNoticeRef = React.useRef(() => {})
+  const readOnlyLockRef = React.useRef(null)
+  if(!readOnlyLockRef.current)
+    readOnlyLockRef.current = createReadOnlyLock({
+      onChange: ({readOnly, strip}) => {
+        readOnlyRef.current = readOnly
+        setIsReadOnly(readOnly)
+        setProjectNotice(strip)
+      },
+      onLock: () => autosaveSchedulerRef.current.cancel(),
+      onUnlock: () => requeueUnsavedEdits(),
+      onRefused: () => renewNoticeRef.current(),
+    })
+  // The edits no save has kept yet, which leaving a read-only project loses.
+  const editTrackerRef = React.useRef(null)
+  if(!editTrackerRef.current)
+    editTrackerRef.current = createEditTracker()
   if(!autosaveSchedulerRef.current)
     autosaveSchedulerRef.current = createAutosaveScheduler({
       getProjectId: () => projectIdRef.current,
       isSaving: () => Boolean(inFlightSaveRef.current),
+      isPaused: () => readOnlyRef.current,
       onFire: reasons => onSaveRef.current({source: 'auto', closeConfigure: false, reasons})
     })
   const [filterModel, setFilterModel] = React.useState({ items: [] });
@@ -404,7 +525,7 @@ const MapProject = () => {
   const saveNowOnLeave = () => saveOnLeave({
     scheduler: autosaveSchedulerRef.current,
     inFlightSave: inFlightSaveRef.current,
-    save: (reasons, {after}) => currentUserToken() && onSaveRef.current({source: 'auto', closeConfigure: false, reasons, leaving: true, after})
+    save: (reasons, {after}) => isLoggedIn() && onSaveRef.current({source: 'auto', closeConfigure: false, reasons, leaving: true, after})
   })
 
   // Leaving stops a run at once, not gracefully: its record closes now and
@@ -435,25 +556,40 @@ const MapProject = () => {
   // the autosave window, while a save is in flight, or before a new project's
   // first save would lose work, so ask first. installUnloadGuard covers a save
   // that outlives this page.
+  // The same work makes the page wait for a sign-in the API turned down, rather
+  // than leave for it (OpenConceptLab/ocl_issues#3086).
   React.useEffect(() => {
+    const hasWorkToLose = () => shouldWarnBeforeUnload({
+      pendingAutosave: autosaveSchedulerRef.current.hasPending(),
+      saveInFlight: inFlightSaveRef.current,
+      saveFailed: lastSaveFailedRef.current,
+      configChanged: hasUnsavedConfiguration(),
+      ...getLeaveState(),
+    })
     const warnIfUnsaved = event => {
-      const warn = shouldWarnBeforeUnload({
-        pendingAutosave: autosaveSchedulerRef.current.hasPending(),
-        saveInFlight: inFlightSaveRef.current,
-        saveFailed: lastSaveFailedRef.current,
-        configChanged: hasUnsavedConfiguration(),
-        runActive: isRunActiveRef.current,
-        projectId: projectIdRef.current,
-        hasInput: hasInputRef.current,
-      })
-      if(!warn)
+      if(!hasWorkToLose())
         return
       event.preventDefault()
       event.returnValue = ''
     }
     window.addEventListener('beforeunload', warnIfUnsaved)
-    return () => window.removeEventListener('beforeunload', warnIfUnsaved)
+    const letPageGo = signInWait.keepPageWhile(hasWorkToLose)
+    signInWait.keepPageWhile(hasSaveInFlight)
+    return () => {
+      window.removeEventListener('beforeunload', warnIfUnsaved)
+      letPageGo()
+    }
   }, [])
+
+  // What leaving would lose, read as the user leaves, for the in-app guard and
+  // the unload one alike. Configure's changes count before it closes.
+  const getLeaveState = () => ({
+    runActive: isRunActiveRef.current,
+    projectId: projectIdRef.current,
+    hasInput: hasInputRef.current,
+    readOnly: readOnlyRef.current,
+    unsavedEdits: editTrackerRef.current.hasUnsaved() || hasUnsavedConfiguration(),
+  })
 
   // Closing the tab stops a run too, and closes its record.
   React.useEffect(() => {
@@ -470,12 +606,21 @@ const MapProject = () => {
   // repo state
   const [repo, setRepo] = React.useState(false)
   const [repoVersion, setRepoVersion] = React.useState(false)
-  // Version shows its error only after a save without one.
-  const [showTargetRepoVersionError, setShowTargetRepoVersionError] = React.useState(false)
+  // A required field that's empty shows its error after a save it refused,
+  // until a save goes through.
+  const [showRequiredErrors, setShowRequiredErrors] = React.useState(false)
   const [mappedSources, setMappedSources] = React.useState([])
   const [bridgeMappedSources, setBridgeMappedSources] = React.useState({})
+  // One read of each version's list, shared by the target and the bridge probe.
+  const [readMappedSources] = React.useState(() => createMappedSourcesReader(fetchMappedSourcesPage))
+  const stopTargetMappedSourcesRef = React.useRef(() => {})
+  React.useEffect(() => () => stopTargetMappedSourcesRef.current(), [])
   const [locales, setLocales] = React.useState([])
   const [versions, setVersions] = React.useState([])
+  // 'loading' while the target repository, or its versions, are read,
+  // 'failed' if that read failed, else null (OpenConceptLab/ocl_issues#3067).
+  const [repoStatus, setRepoStatus] = React.useState(null)
+  const [versionsStatus, setVersionsStatus] = React.useState(null)
   const [conceptCache, setConceptCache] = React.useState({})
   const [allMapTypes, setAllMapTypes] = React.useState([])
   // PR3-H: OCL Locales source provides the canonical language picker for
@@ -694,17 +839,22 @@ const MapProject = () => {
   const SCISPACY_API_URL = window.SCISPACY_LOINC_API_URL || process.env.SCISPACY_LOINC_API_URL
   const OCL_ONLINE_API_URL = window.OCL_ONLINE_API_URL || process.env.OCL_ONLINE_API_URL
   const inAIAssistantGroup = Boolean(hasCapability(user, 'users.mapper_ai_assistant') && AI_ASSISTANT_API_URL)
+  // What the checkpoints in autoMatchCheck.js get about the OCL AI Assistant
+  const aiAssistant = {
+    usage: getMapperPreview({projectId: params.projectId, user}).aiAssistantUsage,
+    projectId: params.projectId,
+    apiURL: getAPIURL(),
+  }
   const isCoreUser = hasAuthGroup(user, 'core_user')
   // Batch size and concurrent requests per algorithm the user can set
   // (ocl_online#274, ocl_issues#2849, ocl_online#517)
   const requestLimits = getRequestLimits(getMapperSettings(user))
-  const mapperPreview = getMapperPreview()
+  const mapperPreview = getMapperPreview({user})
   // Only staff choose the AI model and prompt template (canSelectAIModel gates
   // both pickers). Users granted it keep the output language; everyone else
   // gets the project's template and its default model.
   const { canSelectAIModel, canSetAIOutputLocale } = getAIAssistantChoices(user)
   const CANDIDATES_LIMIT = 15
-  const canBridge = bridgeRef?.current?.canBridge()
   const canScispacy = Boolean(
     hasCapability(user, 'users.mapper_scispacy') && canBridge && SCISPACY_API_URL && toggles.SCISPACY_LOINC_TOGGLE === true
   )
@@ -756,7 +906,7 @@ const MapProject = () => {
   // canBridge comes from the BridgeMatch component, which only mounts once it has a
   // bridge repo. Before any bridge algo is selected (new project) fall back to the
   // one the API offers, otherwise the option can never be enabled to select it.
-  const bridgeProbeAlgo = bridgeAlgo || find(apiAlgos, a => ['ocl-bridge', 'ocl-ciel-bridge'].includes(a.type))
+  const bridgeProbeAlgo = getBridgeToLoad(bridgeAlgo, apiAlgos)
   React.useEffect(() => {
     if (!OCL_ONLINE_API_URL) return;
 
@@ -824,9 +974,38 @@ const MapProject = () => {
     setPermissionDenied(false)
   }, [params.projectId])
 
-  const newProjectBlockReason = (!params.projectId && !project?.id && mapperQuotaCacheVersion > 0)
-    ? getNewProjectBlockReason(getMapperPreview())
-    : null
+  // A project's first save gives the route its id, after the save's own
+  // refresh, which named no project: the chip asks for the new project's
+  // report then, with the capabilities, in case they grant the OCL AI
+  // Assistant only now (OpenConceptLab/ocl_online#641).
+  const usageRouteProjectIdRef = React.useRef(params.projectId)
+  React.useEffect(() => {
+    if(usageRouteProjectIdRef.current === params.projectId)
+      return
+    usageRouteProjectIdRef.current = params.projectId
+    if(params.projectId)
+      refreshMapperQuotaCache()
+  }, [params.projectId])
+
+  const isCheckedNewProject = !params.projectId && !project?.id && mapperQuotaCacheVersion > 0 && projectOwners !== undefined
+  // decided once per new project: a later count or answer doesn't send the
+  // person away from a draft
+  const admittedNewProjectRef = React.useRef(null)
+  const newProjectGate = decideNewProjectGate({
+    checked: isCheckedNewProject,
+    key: `${location.pathname}${location.search}`,
+    admitted: admittedNewProjectRef.current,
+    getReason: () => getNewProjectBlockReason(getMapperPreview(), projectOwners),
+  })
+  admittedNewProjectRef.current = newProjectGate.admitted
+  const newProjectBlockReason = newProjectGate.reason
+
+  // Someone who can start no more projects of their own starts one in an
+  // organization that can own it.
+  React.useEffect(() => {
+    if(isCheckedNewProject && owner === signedInUser?.url && getNewProjectBlockReason(getMapperPreview()))
+      setOwner(getAvailableOwner(projectOwners) || owner)
+  }, [isCheckedNewProject])
 
   React.useEffect(() => {
     const isDefaultApplied = isRepoDefaultFilterApplied(repoVersion)
@@ -838,38 +1017,21 @@ const MapProject = () => {
     }
   }, [repoVersion, project])
 
-  React.useEffect(() => {
-    if(!bridgeProbeAlgo?.id)
-      return
-
-    const bridgeUrl = bridgeProbeAlgo?.target_repo_url
-    if(!bridgeUrl)
-      return
-
-    if(bridgeProbeAlgo.target_repo_version) {
-      fetchMappedSources(bridgeUrl + bridgeProbeAlgo.target_repo_version + '/', sources =>
-        setBridgeMappedSources(prev => ({...prev, [bridgeUrl]: sources})))
-      return
-    }
-
-    const resolveNamespace = namespace || get(project, 'owner_url') || owner
-    APIService.new()
+  // Runs again only when an input it uses changes, not on every project change.
+  const bridgeNamespace = namespace || get(project, 'owner_url') || owner
+  React.useEffect(() => probeBridgeMappedSources({
+    algo: bridgeProbeAlgo,
+    selected: bridgeEnabled,
+    namespace: bridgeNamespace,
+    resolveVersion: (bridgeUrl, resolveNamespace) => APIService.new()
       .overrideURL('/$resolveReference/')
-      .post([{url: bridgeUrl}], currentUserToken(), null, resolveNamespace ? {namespace: resolveNamespace} : undefined)
-      .then(response => {
-        const resolvedVersion = get(response, 'data.0.result.version', '')
-        if(!resolvedVersion)
-          return
-
-        if(bridgeEnabled)
-          setAlgosSelected(prev => prev.map(algo =>
-            algo?.id === bridgeProbeAlgo.id ? {...algo, target_repo_version: resolvedVersion} : algo
-          ))
-        fetchMappedSources(bridgeUrl + resolvedVersion + '/', sources =>
-          setBridgeMappedSources(prev => ({...prev, [bridgeUrl]: sources})))
-      })
-      .catch(() => {})
-  }, [bridgeProbeAlgo?.id, bridgeProbeAlgo?.target_repo_url, bridgeProbeAlgo?.target_repo_version, bridgeEnabled, namespace, project, owner])
+      .post([{url: bridgeUrl}], currentUserToken(), null, resolveNamespace ? {namespace: resolveNamespace} : undefined, true),
+    readMappedSources,
+    pinVersion: (algoId, version) => setAlgosSelected(prev => prev.map(algo =>
+      algo?.id === algoId ? {...algo, target_repo_version: version} : algo
+    )),
+    onSources: (bridgeUrl, sources) => setBridgeMappedSources(prev => ({...prev, [bridgeUrl]: sources}))
+  }), [bridgeProbeAlgo?.id, bridgeProbeAlgo?.target_repo_url, bridgeProbeAlgo?.target_repo_version, bridgeEnabled, bridgeNamespace])
 
 
   const createProjectFromTemplate = () => {
@@ -916,18 +1078,8 @@ const MapProject = () => {
       }
       refreshMapperQuotaCache()
       setFilters(response.data?.filters || {})
-      if(response.data?.url) {
-        APIService.new().overrideURL(response.data.url).appendToUrl('logs/').get().then(response => {
-          const rowLogs = response.data.logs?.row_logs || []
-          const savedProjectLogs = response.data.logs?.project_logs || []
-          logsRef.current = rowLogs
-          projectLogsRef.current = savedProjectLogs
-          setLogs(rowLogs)
-          setProjectLogs(savedProjectLogs)
-          projectLogsLoadedRef.current = true
-          projectLog({action: 'Opened'})
-        })
-      }
+      if(response.data?.url)
+        projectLogsLoaderRef.current.load(response.data.url)
       if(response.data?.file_url) {
         fetch(response.data.file_url).then(res => res.text()).then(csvText => {
           const workbook = XLSX.read(csvText, { type: "string", raw: true });
@@ -938,7 +1090,7 @@ const MapProject = () => {
           setAlgosSelected(map(response?.data?.algorithms || [], withSavedTokenURL))
           if (response?.data.columns?.length > 0) {
             // Saved mappings are the user's, so they are never re-suggested.
-            const _columns = response.data.columns.map(col => ({...omit(col, ['hidden', 'auto', 'suggested'])}))
+            const _columns = response.data.columns.map(toRestoredColumn)
             setColumns(_columns)
             setTargetSourcesFromRows(getTargetSourcesFromRows(_columns, data))
             let AIAssistantColVisibility = {}
@@ -1113,9 +1265,8 @@ const MapProject = () => {
     let cols = []
     forEach(columns, (column, idx) => {
       const isValidColumn = isValidColumnValue(column.label)
-      let headerClass = 'header-valid'
-      if(!isValidColumn)
-        headerClass = 'header-invalid'
+      const header = getColumnHeader(column, isValidColumn, Boolean(repoVersion?.version_url))
+      const headerClass = header.mapping ? 'header-valid' : 'header-invalid'
       const isTextColumn = ['name', 'description', 'synonyms'].some(key => `${column.label} ${column.original}`.toLowerCase().includes(key))
       // first column also carries the row state icon
       let widthParams = {minWidth: isTextColumn ? 150 : (parseInt(idx) === 0 ? 100 : 60)}
@@ -1134,7 +1285,7 @@ const MapProject = () => {
         headerName: column.label || column.original,
         headerClassName: headerClass,
         renderHeader: () => {
-          if(isValidColumn) {
+          if(header.mapping) {
             const isFiltered = filterModel.items.some((item) => item.field === column.dataKey && item.value);
             return <div style={{display: 'flex', alignItems: 'flex-start'}}>
                      {
@@ -1143,7 +1294,7 @@ const MapProject = () => {
                      }
                      <div>
                      <div>
-                       <span style={{ flexGrow: 1 }}>{column.original}</span>
+                       <span style={{ flexGrow: 1 }}>{header.name}</span>
                        {
                        isFiltered &&
                            <Tooltip title={t('map_project.clear_filter')}>
@@ -1160,7 +1311,7 @@ const MapProject = () => {
                            </Tooltip>
                        }
                      </div>
-                     <div><Chip color='warning' variant='outlined' size='small' label={column.label} sx={{fontSize: '12px', margin: '2px 0'}} /></div>
+                     <div><Chip color='warning' variant='outlined' size='small' label={header.mapping} sx={{fontSize: '12px', margin: '2px 0'}} /></div>
                      </div>
                    </div>
           }
@@ -1190,7 +1341,9 @@ const MapProject = () => {
       renderCell: params => {
         const targetConcept = getConcept(mapSelected[params.row.__index])
         const aiMeta = AI_ASSISTANT_API_URL ? getRowAIIndicatorMeta(params.row.__index, targetConcept) : null
-        if(targetConcept?.id) {
+        const isAISkipped = aiMeta?.status === -5
+        // A row without a target shows the AI's progress, failure or skip too
+        if(targetConcept?.id || [0, -2, -5].includes(aiMeta?.status)) {
           return (
             <span style={{display: 'flex', alignItems: 'flex-start', gap: '6px', width: '100%'}}>
               {
@@ -1200,10 +1353,10 @@ const MapProject = () => {
                       <CircularProgress size={14} />
                     </span>
                   </Tooltip> :
-                aiMeta?.status === -2 ?
-                  <Tooltip title={t('map_project.ai_recommendation_failed_retry')}>
-                    <IconButton size='small' sx={{padding: '4px', marginTop: '3px'}} onClick={e => { e.stopPropagation(); fetchRecommendation(params.row) }}>
-                      <AssistantIcon color='error' fontSize='small' />
+                (aiMeta?.status === -2 || isAISkipped) ?
+                  <Tooltip title={t(isAISkipped ? 'map_project.ai_recommendation_skipped_retry' : 'map_project.ai_recommendation_failed_retry')}>
+                    <IconButton size='small' sx={{padding: '4px', margin: '3px -4px 0'}} onClick={e => { e.stopPropagation(); fetchRecommendation(params.row) }}>
+                      <AssistantIcon color={isAISkipped ? 'secondary' : 'error'} fontSize='small' />
                     </IconButton>
                   </Tooltip> :
                 aiMeta?.latestAnalysis ?
@@ -1214,9 +1367,12 @@ const MapProject = () => {
                   </Tooltip> :
                 null
               }
-              <span style={{minWidth: 0, flex: 1}}>
-                <Concept key={`${params.row.__index}-${targetConcept.id}`} sx={{padding: 0}} repoVersion={repoVersion} notClickable firstChild concept={withCandidateNames(targetConcept, rowMatchStateRef.current?.[params.row.__index], conceptCacheRef.current)} noScore onCardClick={false} inputLocale={inputLocale} locales={filters.locale || ''} asTarget />
-              </span>
+              {
+                targetConcept?.id &&
+                  <span style={{minWidth: 0, flex: 1}}>
+                    <Concept key={`${params.row.__index}-${targetConcept.id}`} sx={{padding: 0}} repoVersion={repoVersion} isTargetLoading={versionsStatus === 'loading'} notClickable firstChild concept={withCandidateNames(targetConcept, rowMatchStateRef.current?.[params.row.__index], conceptCacheRef.current)} noScore onCardClick={false} inputLocale={inputLocale} locales={filters.locale || ''} asTarget />
+                  </span>
+              }
             </span>
           )
         }
@@ -1531,6 +1687,8 @@ const MapProject = () => {
     let _mapTypes = {}
     let _proposed = {}
     let _repo = null
+    // The URL of the repository _repo came from, read from its own row.
+    let _repoRowURL = ''
     let _states = {...rowStatuses}
     const savedMatches = keyBy(compact(projectData?.matches), 'rowIndex')
     const repoVersionURL = data['__Repo URL__'] || data['__map_repo_url__']
@@ -1559,6 +1717,7 @@ const MapProject = () => {
         if(concept?.id) {
           _mapSelected[index] = withSavedMatch(concept, savedMatches[index])
           _repo = repo
+          _repoRowURL = data['__Repo URL__'] || data['__map_repo_url__'] || ''
         }
         let rowStateLabel = data['__State__'] || data['__row_status__'] || data['__row_map_status__']
         let state = keys(pickBy(VIEWS, info => info.label === rowStateLabel))[0]
@@ -1583,7 +1742,9 @@ const MapProject = () => {
       let repoURL = projectData?.target_repo_url || _repo?.url
       let repoVersion = getProjectTargetRepoVersion(projectData) || _repo?.version || ''
       if(repoURL) {
-        fetchRepo(repoURL, _repo)
+        // The saved rows' repository stands in for a failed read only if it's
+        // this project's target.
+        fetchRepo(repoURL, isSameTargetRepo(_repo, _repoRowURL, repoURL) ? _repo : null)
         fetchVersions(repoURL, repoVersion)
       }
     }
@@ -1592,7 +1753,7 @@ const MapProject = () => {
     if(!isResuming) {
       // Preview projects hold the first N rows of the spreadsheet; say so at
       // import instead of surprising the user at Auto Match.
-      const { rowsPerProject } = getMapperPreview()
+      const { rowsPerProject } = mapperPreview
       if(!rowsPerProject.unlimited && isNumber(rowsPerProject.limit) && _data.length > rowsPerProject.limit)
         baseSetAlert({
           severity: 'info',
@@ -1698,25 +1859,26 @@ const MapProject = () => {
 
   const onSave = (options = {}) => {
     const isAutoSave = options.source === 'auto'
-    if(isAutoSave && !project?.id)
+    if(isAutoSave && (!project?.id || readOnlyRef.current))
       return
-    if(!isAutoSave)
-      autosaveSchedulerRef.current.cancel()
-    if(!repoVersion?.version_url || !selectedTargetRepoVersion) {
+    // Only a missing version refuses an autosave, and a saved project keeps its
+    // work whatever else its settings lack. A refusal names all that's missing.
+    const isVersionMissing = !repoVersion?.version_url || !selectedTargetRepoVersion
+    const errors = getMissingRequired({owner, name, file, repo, columns, isVersionMissing}, t)
+    if(isVersionMissing || (!isAutoSave && errors.length)) {
       setConfigure(true)
-      setShowTargetRepoVersionError(true)
-      setAlert({
-        message: t(
-          'map_project.target_repo_version_required',
-          'Select a target repository version before saving.'
-        ),
-        severity: 'error',
-        duration: 8
-      })
+      setShowRequiredErrors(true)
+      setAlert({message: errors.join(' '), severity: 'error', duration: 8, isRefusedSave: true})
       return
+    }
+    // After the checks, so a refused save leaves a pending autosave to run.
+    if(!isAutoSave) {
+      autosaveSchedulerRef.current.cancel()
+      setAlert(prev => prev?.isRefusedSave ? false : prev)
     }
     const rowLogsForSave = options.logs || logsRef.current
     const projectLogsForSave = options.projectLogs || projectLogsRef.current
+    const editsInSave = editTrackerRef.current.saving()
     setIsSaving(true)
     const f = getFileObjectFromRows()
     const selected = buildMatchEntries(map(data, row => row.__index), mapSelected, notes, (data, i) => {
@@ -1778,7 +1940,10 @@ const MapProject = () => {
     const isUpdate = Boolean(project?.id)
     if(!isAutoSave)
       GAService.recordUpsertEvent('MapProject', isUpdate, 'map_project')
+    // The read-only lock this save was sent under (readOnlyLockRef)
+    let sentUnder = null
     const send = () => {
+      sentUnder = readOnlyLockRef.current.stampSend()
       const service = APIService.new().overrideURL(owner).appendToUrl('map-projects/')
       if(isUpdate)
         return service.appendToUrl(project.id + '/')
@@ -1786,8 +1951,9 @@ const MapProject = () => {
       return service.post(formData, null, {"Content-Type": "multipart/form-data"}, undefined, true)
     }
     // options.after: a save still in flight. This payload is built now and
-    // sent once that settles, so the older one can't land after it.
-    const service = options.after ? Promise.resolve(options.after).then(send, send) : send()
+    // sent once that settles, so the older one can't land after it, unless
+    // that one turned the project read-only.
+    const service = sendAfter(options.after, send, () => isAutoSave && readOnlyRef.current)
 
     // Where the user was when saving: a save that lands once they went
     // elsewhere mustn't pull them back.
@@ -1795,9 +1961,12 @@ const MapProject = () => {
     // Resolves true once the project saved.
     const request = service.then(response => {
       setIsSaving(false)
+      if(response === SAVE_SKIPPED)
+        return false
       const status = response?.response?.status || response?.status
       const errorData = response?.response?.data || (response?.data?.id ? null : response?.data)
       if(response?.data?.id) {
+        setShowRequiredErrors(false)
         const saveLog = {
           action: isAutoSave ? 'Auto Saved' : (isUpdate ? 'Updated' : 'Created'),
           description: isAutoSave ? t('map_project.auto_saved_changes') : undefined,
@@ -1821,9 +1990,12 @@ const MapProject = () => {
           setConfigure(false)
         }
         setProjectPromptTemplateKey(response.data?.prompt_template_key || getProjectPromptTemplateKey())
-        setProject(response.data)
+        // The answer has no owner: the project keeps the one it was saved
+        // under, so what names it is right before a reload (ocl_online#942).
+        setProject(withSavedOwner(response.data, owner))
+        // The new project's usage is asked for once the route has its id.
         if(!isUpdate)
-          refreshMapperQuotaCache()
+          refreshMapperQuotaCache({usage: false})
         if(response.data.url && isMountedRef.current && !options.leaving && history.location.pathname === pathAtSave) {
           ownNavigationRef.current = true
           try {
@@ -1835,16 +2007,24 @@ const MapProject = () => {
         if(!isAutoSave)
           baseSetAlert({severity: 'success', message: t('map_project.successfully_saved'), duration: 2000})
 
-        postProjectLogs(response.data.url, {row_logs: savedRowLogs, project_logs: savedProjectLogs})
+        // A save that went through ends read-only first, so its log is posted:
+        // not while it turned read-only again after this save was sent. Its
+        // edits then stay unsaved, and are queued once read-only ends.
+        readOnlyLockRef.current.releaseAfterSave(sentUnder, () => editTrackerRef.current.saved(editsInSave))
+        if(projectLogsLoaderRef.current.canSend(response.data.url))
+          postProjectLogs(response.data.url, {row_logs: savedRowLogs, project_logs: savedProjectLogs})
         lastSaveFailedRef.current = false
         return true
       }
       lastSaveFailedRef.current = true
-      if(options.leaving && status !== 401) {
+      // Recorded before it's shown, or not shown as the page closes, so a save
+      // queued behind this one isn't sent.
+      const readOnlyRefused = recordReadOnlyRefusal(response, body => readOnlyLockRef.current.enter(toLimitRefusal(body)))
+      if(isToldOnLeave({leaving: options.leaving, mounted: isMountedRef.current, readOnlyRefused}) && status !== 401) {
         // The user has left the project, so no dialog can show: say so once.
         baseSetAlert({severity: 'error', message: t('map_project.leave_save_failed', {name: name || project?.name, detail: errorData?.detail || t('unknown_error')}), duration: 12000})
       } else if(status === 403 && errorData?.error_code) {
-        setPreviewLimit({errorCode: errorData.error_code})
+        setPreviewLimit(toLimitRefusal(errorData))
       } else if(!isAutoSave && status !== 429 && status !== 401) {
         baseSetAlert({severity: 'error', message: errorData?.detail || t('unknown_error'), duration: 8000})
       }
@@ -1873,22 +2053,50 @@ const MapProject = () => {
     setLogs(nextLogs)
   }
 
+  // A comment is kept in the row log, which the next save posts: until then
+  // it's an edit no save kept.
+  const onComment = comment => {
+    editTrackerRef.current.edited()
+    log({action: 'commented', description: comment})
+  }
+
   const projectLog = data => {
     const newLog = {...data, created_at: moment().toDate(), user: user.username || user.id}
     const newLogs = [newLog, ...projectLogsRef.current]
     projectLogsRef.current = newLogs
     setProjectLogs(newLogs)
-    if(project?.url)
+    if(project?.url && projectLogsLoaderRef.current.canSend(project.url))
       postProjectLogs(project.url, {row_logs: logsRef.current, project_logs: newLogs})
+  }
+
+  // A throttled or failed read settles, and a refused one (a 4xx) isn't
+  // retried on a timer. It stops once the project is open in a newer page.
+  const readProjectLogs = (url, isCancelled) => requestWithCapacityRetry(
+    () => APIService.new().overrideURL(url).appendToUrl('logs/').request('GET', null, null, {handlesThrottle: true, timeout: LIGHT_REQUEST_TIMEOUT_MS}),
+    {maxWaitMs: INTERACTIVE_WAIT_CAP_MS, isCancelled}
+  ).then(savedLogsFromResult)
+
+  // The saved log goes under what this page logged while it loaded, and is
+  // sent with it if the page held an entry back.
+  const onProjectLogsLoaded = (saved, url, send) => {
+    const opened = {action: 'Opened', created_at: moment().toDate(), user: user.username || user.id}
+    const merged = mergeSavedLogs(saved, {row_logs: logsRef.current, project_logs: [opened, ...projectLogsRef.current]})
+    logsRef.current = merged.row_logs
+    projectLogsRef.current = merged.project_logs
+    setLogs(merged.row_logs)
+    setProjectLogs(merged.project_logs)
+    if(send)
+      postProjectLogs(url, merged)
   }
 
   // POSTs the project's logs, waiting out a busy server. One POST at a time
   // per project: each sends the whole log, so an older one that waited out a
   // 429 mustn't land after a newer one, and a retry sends the latest log
   // triggered for that project, never another project's (ocl_issues#2849).
-  // Best effort, like before.
+  // Best effort, like before. Not while the project is read-only: the API
+  // refuses it, and the next save that goes through sends the whole log.
   const postProjectLogs = (url, logs) => {
-    if(!url)
+    if(!url || readOnlyRef.current)
       return
     if(!logsSendersRef.current.has(url))
       logsSendersRef.current.set(url, createLatestSender(getPayload => requestWithCapacityRetry(
@@ -1899,11 +2107,62 @@ const MapProject = () => {
   }
 
   // Not after unmount: frozen state plus a late run's refs would save an
-  // inconsistent project.
+  // inconsistent project. Not while it's read-only: the API refuses it, and
+  // the edit stays unsaved.
   const scheduleAutoSave = reason => {
-    if(isMountedRef.current)
+    if(!isMountedRef.current)
+      return
+    editTrackerRef.current.edited()
+    if(!readOnlyRef.current)
       autosaveSchedulerRef.current.schedule(reason)
   }
+
+  // Edits kept back while it was read-only are queued for autosave once it
+  // isn't, while the page is open: a save that lands after the user left
+  // mustn't send the edits they chose to discard. A prompt to discard them,
+  // open as it ends, closes: leaving now saves them.
+  const requeueUnsavedEdits = () => {
+    setLeaveTarget(prev => prev?.readOnlyEdits ? null : prev)
+    if(isMountedRef.current && editTrackerRef.current.hasUnsaved())
+      autosaveSchedulerRef.current.schedule('read_only_ended')
+  }
+
+  // Opens the dialog for a refusal (a 403 body): its notice when it sends one,
+  // else today's limit dialog. A read-only refusal also turns the project
+  // read-only.
+  const showLimitRefusal = (body, phase) => {
+    const refusal = toLimitRefusal(body)
+    if(refusal.readOnly)
+      readOnlyLockRef.current.enter({notice: refusal.notice, detail: refusal.detail})
+    setPreviewLimit({...refusal, phase})
+  }
+
+  // The API's notice for this project (none from an API without the route),
+  // applied to the read-only lock (applyAnswer), and asked again when the user
+  // comes back to the page while it shows a strip or is read-only (access may
+  // have been restored in another tab), and when a refusal turns it read-only
+  // while a lookup is in flight, so an answer asked for after it can end it.
+  const [resourceNotice, renewNotice] = useResourceNotice(project?.url || null, isReadOnly || Boolean(projectNotice))
+  renewNoticeRef.current = renewNotice
+  React.useEffect(() => {
+    readOnlyLockRef.current.applyAnswer(resourceNotice)
+  }, [resourceNotice])
+
+  // The strips' height, taken off the table's so the page doesn't scroll.
+  const projectNoticeRef = React.useRef(null)
+  const [projectNoticeHeight, setProjectNoticeHeight] = React.useState(0)
+  React.useLayoutEffect(() => {
+    const el = projectNoticeRef.current
+    if(!el) {
+      setProjectNoticeHeight(0)
+      return undefined
+    }
+    const update = () => setProjectNoticeHeight(el.offsetHeight)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [projectNotice, aiNotice])
 
   // ── Waiting out a busy server (ocl_issues#2849) ───────────────────────────
   // The gate for a request's server, shared by every request this tab sends it.
@@ -2026,6 +2285,11 @@ const MapProject = () => {
       rowIndex, rowIndices, batchSize, algorithmId, clientAttemptN, capacityAware,
     })
 
+  // The project's newest runs, with their rows, to find the run a new run re-runs.
+  // No parent found, or the lookup failed: the run starts a chain of its own.
+  const fetchRecentRuns = isStopped => () => APIService.new().overrideURL(project.url).appendToUrl('auto-match-runs/').request(
+    'GET', null, null, {query: {verbose: true, limit: RERUN_PARENT_LOOKBACK}, handlesThrottle: true, isCancelled: isStopped, timeout: RERUN_PARENT_LOOKUP_TIMEOUT_MS})
+
   // Create the AutomatchRun system-of-record at run start (oclapi2#876), which
   // is also the rows_per_project cap enforcement chokepoint (core.capabilities):
   // the server rejects the whole run with 403 + error_code when it would cross
@@ -2040,9 +2304,14 @@ const MapProject = () => {
     automatchRunRef.current = null
     if(!project?.url || !intendedRows?.length) return
     const withAI = Boolean(inAIAssistantGroup && autoRunAIAnalysis)
+    const rowIndexes = map(intendedRows, '__index')
+    const isStopped = getRunStopCheck()
+    const parentRun = await findRerunParent({fetchRuns: fetchRecentRuns(isStopped), rowIndexes, isStopped})
+    if(isStopped()) return
     const body = {
       intended_rows: intendedRows.length,
-      trigger_source: 'ui-auto-match',
+      trigger_source: parentRun ? 'ui-rerun-row' : 'ui-auto-match',
+      ...(parentRun ? {parent_run: parentRun.id} : {}),
       config_snapshot: buildConfigSnapshot({
         selectedAlgos,
         encoderModel,
@@ -2051,6 +2320,7 @@ const MapProject = () => {
         template: withAI ? getPromptTemplateRef() : null,
         // null: the template's default model (only staff pick one)
         aiModel: withAI ? (getRequestedAIModel()?.id || null) : null,
+        rowIndexes,
       }),
     }
     try {
@@ -2058,9 +2328,8 @@ const MapProject = () => {
       // wait for an answer. Nothing else is retried: after a 502 or a timeout
       // the run may exist already, and a retry would open a second one
       // (ocl_issues#2849).
-      const isStopped = getRunStopCheck()
       const request = requestWithCapacityRetry(
-        () => APIService.new().overrideURL(project.url).appendToUrl('auto-match-runs/').request('POST', body, null, {handlesThrottle: true, timeout: LIGHT_REQUEST_TIMEOUT_MS}),
+        () => APIService.new().overrideURL(project.url).appendToUrl('auto-match-runs/').request('POST', body, null, {handlesThrottle: true, isCancelled: isStopped, timeout: LIGHT_REQUEST_TIMEOUT_MS}),
         {maxWaitMs: INTERACTIVE_WAIT_CAP_MS, isCancelled: isStopped, isRetryable: () => false, onCapacity: noteCapacity}
       )
       const outcome = await untilCancelled(request, isStopped)
@@ -2091,7 +2360,7 @@ const MapProject = () => {
         abortRef.current = true
         setLoadingMatches(false)
         setIsLoadingInDecisionView(false)
-        setPreviewLimit({errorCode: data.error_code})
+        showLimitRefusal(data)
         return
       }
       projectLog({action: 'automatch_run_create_failed', extras: {status: status || 'no-id', ...(result.ok ? {} : {reason: result.reason, error: result.error?.message || null})}})
@@ -2121,7 +2390,7 @@ const MapProject = () => {
       algoIds: run.algoIds?.length ? run.algoIds : map(selectedAlgos, 'id'),
       aiOnly: Boolean(run.aiOnly),
       aborted,
-      stoppedForQuota: Boolean(matchQuotaStopRef.current || (run.aiOnly && aiQuotaExhaustedRef.current)),
+      stoppedForQuota: Boolean(matchQuotaStopRef.current || (run.aiOnly && aiLimitRef.current.getCount() > 0)),
     })
     // The tab is closing: one request, sent before this function yields.
     if(keepalive)
@@ -2135,57 +2404,52 @@ const MapProject = () => {
     )
   }
 
-  const fetchRepo = (url, _repo) => APIService.new().overrideURL(url).get().then(response => setRepo(response.data?.id ? response.data : _repo))
-
-  const fetchMappedSources = (url, setter) => {
-    let limit = 25
-
-    const recurse = (offset, page, fetchedSoFar, accumulated) => {
-      _fetchMappedSources(url, limit, offset, page, response => {
-        const data = response?.data || []
-        const updated = [...accumulated, ...data]
-
-        setter(updated)
-
-        const fetched = fetchedSoFar + data.length
-        const numFound = parseInt(response?.headers?.num_found || 0)
-
-        if (fetched < numFound) {
-          recurse(offset + limit, page + 1, fetched, updated)
-        }
-      })
-    }
-
-    recurse(0, 1, 0, [])
+  // Only the latest read may set the repository. A failed read falls back to
+  // fallbackRepo, if given. Raw, so a rate-limited read settles too.
+  const repoReadRef = React.useRef(null)
+  if(!repoReadRef.current)
+    repoReadRef.current = createLatestRead()
+  const fetchRepo = (url, fallbackRepo) => {
+    const isLatest = repoReadRef.current.begin(url, fallbackRepo)
+    setRepoStatus('loading')
+    APIService.new().overrideURL(url).get(undefined, undefined, undefined, true).then(response => {
+      if(!isLatest() || !isMountedRef.current)
+        return
+      const settled = settleRepoRead(response, fallbackRepo)
+      setRepo(settled.repo)
+      setRepoStatus(settled.status)
+      noteTargetReadThrottle(response)
+    })
   }
 
-  const _fetchMappedSources = (
-    url, limit, offset, page, callback
-  ) => {
-    APIService.new().overrideURL(url).appendToUrl('mapped-sources/').get(null, null, {excludeSelf: false, brief: true, limit: limit || 25, offset: offset || 0, page: page || 1}).then(callback)
-  }
-
-  const onRepoVersionChange = version => {
+  const onRepoVersionChange = (version, isRestored=false) => {
     setRepoVersion(version || false)
-    setShowTargetRepoVersionError(false)
+    // A slower read of an earlier version doesn't overwrite this one's list.
+    stopTargetMappedSourcesRef.current()
+    stopTargetMappedSourcesRef.current = () => {}
     if(version?.version_url) {
       setLocales(getDeclaredLocales(version))
-      fetchMappedSources(version.version_url, setMappedSources)
-      updateAlgosByRepoVersion(version)
+      stopTargetMappedSourcesRef.current = readMappedSources(version.version_url, setMappedSources)
+      updateAlgosByRepoVersion(version, isRestored)
     } else {
       setMappedSources([])
       setLocales([])
     }
   }
 
-  const updateAlgosByRepoVersion = version => {
-    const isLLMAlgoAllowed = version?.match_algorithms?.includes('llm')
-    const index = algos.findIndex(algo => algo.type === 'ocl-semantic')
-    if(index > -1) {
-      if(find(algosSelected, {type: 'ocl-semantic'}) && !isLLMAlgoAllowed) {
-        setAlgosSelected(reject(algosSelected, {type: 'ocl-semantic'}))
-      }
-    }
+  // The versions can load after the algorithms change, so this works on the
+  // list as it is then.
+  const updateAlgosByRepoVersion = (version, isRestored) => {
+    const defaultAlgo = algosChosenRef.current || projectIdRef.current ? null :
+      toSelectedAlgo(find(algos, {type: 'ocl-semantic'}), requestLimits)
+    setAlgosSelected(prev => getAlgosForRelease(prev, version, {defaultAlgo, isRestored}))
+  }
+
+  // The form's changes: only adding or removing an algorithm changes how many there are.
+  const onAlgosSelectedChange = next => {
+    if(Array.isArray(next) && next.length !== algosSelected.length)
+      algosChosenRef.current = true
+    setAlgosSelected(next)
   }
 
   const getFilters = () => {
@@ -2211,13 +2475,7 @@ const MapProject = () => {
     prompt_output_locale: promptOutputLocale || '',
     input_locale: inputLocale || '',
     use_lexical_variants: Boolean(useLexicalVariants),
-    columns: map(columns, col => ({
-      dataKey: col.dataKey,
-      mapped: col.mapped,
-      hidden: columnVisibilityModel[col.dataKey] === false,
-      width: columnWidth[col.dataKey] || undefined,
-      ai_assistant_hidden: AIAssistantColumns[col.dataKey] === false
-    }))
+    columns: getColumnsSnapshot(columns, {columnVisibilityModel, columnWidth, AIAssistantColumns})
   })
 
   const closeConfiguration = () => {
@@ -2280,7 +2538,7 @@ const MapProject = () => {
     service.post = (body, token, headers, query) => {
       const context = bridgeCallContextRef.current || {}
       context.posted = true
-      return requestWithCapacityRetry(() => service.request('POST', body, token, {headers: headers || {}, query, handlesThrottle: true, timeout: HEAVY_REQUEST_TIMEOUT_MS}), {
+      return requestWithCapacityRetry(() => service.request('POST', body, token, {headers: headers || {}, query, handlesThrottle: true, isCancelled: context.isCancelled, timeout: HEAVY_REQUEST_TIMEOUT_MS}), {
         gate: getCapacityGate(service.URL),
         isCancelled: context.isCancelled || (() => false),
         maxWaitMs: context.isBulk ? CAPACITY_WAIT_CAP_MS : INTERACTIVE_WAIT_CAP_MS,
@@ -2414,11 +2672,14 @@ const MapProject = () => {
   }
 
 
-  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows }) => {
+  const getRowsResults = async (rows, selectedAlgos, { runRows, requested, maxRows, aiTurnedOff }) => {
     abortRef.current = false;
     matchQuotaStopRef.current = null;
     rerankQuotaStopRef.current = null;
     runPreviewLimitShownRef.current = false;
+    aiLimitRef.current = createAILimit();
+    setAINotice(null)
+    setAIRowNotices({})
     const selectedRowIndexes = getSelectedRowIndexes(rows)
     const isAutoMatchUnmappedOnly = autoMatchScope === 'unmapped'
     const isAutoMatchAllIncludingApproved = autoMatchScope === 'allIncludingApproved'
@@ -2494,6 +2755,7 @@ const MapProject = () => {
               ...extraParams
             },
             handlesThrottle: true,
+            isCancelled: isRunStopped,
             timeout: HEAVY_REQUEST_TIMEOUT_MS,
           }
         ),
@@ -2627,6 +2889,7 @@ const MapProject = () => {
       action: 'auto_match_started',
       extras: {
         sub_actions: subActions,
+        ...(aiTurnedOff ? {ai_unavailable: true} : {}),
         ...selectedRowsLogExtras,
         ...(inAIAssistantGroup && autoRunAIAnalysis ? {
           ai_assistant: {
@@ -2751,6 +3014,8 @@ const MapProject = () => {
             ...details, ...(rateLimited ? {time: formatClockTime(throttle.retryAt)} : {}),
           }))
         }
+        if(!isRunStopped() && aiLimitRef.current.getRefusal())
+          showAILimit(aiLimitRef.current.getRefusal(), {count: aiLimitRef.current.getCount(), isRun: true})
         if(endOfRunNotices.length)
           setAlert({severity: 'warning', message: endOfRunNotices.join(' ')})
         if(!isRunStopped() && matchQuotaStopRef.current)
@@ -2823,15 +3088,23 @@ const MapProject = () => {
     aiFailuresInARowRef.current = 0
     for (let index = 0; index < _rows.length; index++) {
       if (isStopped()) break;
-      // AI quota exhausted, or the AI service failing row after row: stop calling
-      // the AI step only. Matching itself already finished before this loop
-      // starts, so nothing else aborts.
-      if (shouldStopAIStep({quotaExhausted: aiQuotaExhaustedRef.current, failuresInARow: aiFailuresInARowRef.current})) break;
+      // The AI service failing row after row: stop calling the AI step only.
+      // Matching itself already finished before this loop starts, so nothing
+      // else aborts. After a limit stops the step, fetchRecommendation asks
+      // for no more rows and notes the ones that needed it (aiLimitRef).
+      if (shouldStopAIStep({failuresInARow: aiFailuresInARowRef.current})) break;
 
       // A stopped run moves on; the row's call finishes in the background.
       const result = await untilCancelled(fetchRecommendation(_rows[index], resolvedPromptTemplate, true), isStopped);
       if(outcomes && result.settled && isNumber(result.value))
         outcomes[_rows[index].__index] = result.value
+    }
+    const isOver = isStopped() || shouldStopAIStep({failuresInARow: aiFailuresInARowRef.current})
+    const rowToAskAgain = isOver ? null : aiLimitRef.current.getRowToAskAgain()
+    if(rowToAskAgain !== null) {
+      const result = await untilCancelled(fetchRecommendation(find(_rows, {__index: rowToAskAgain}), resolvedPromptTemplate, true), isStopped);
+      if(outcomes && result.settled && isNumber(result.value))
+        outcomes[rowToAskAgain] = result.value
     }
     if(!isCurrent())
       return
@@ -2966,19 +3239,24 @@ const MapProject = () => {
   const isUnsavedNew = isUnsavedNewProject({projectId: project?.id, hasInput: file})
   const askBeforeLeaving = shouldAskBeforeLeaving({runActive: isRunActive, projectId: project?.id, hasInput: file})
   const unblockLeavingRef = React.useRef(null)
+  // A read-only project asks only when leaving would discard edits, known
+  // only as the user leaves (OpenConceptLab/ocl_online#424).
   React.useEffect(() => {
-    if(!askBeforeLeaving)
+    if(!askBeforeLeaving && !isReadOnly)
       return
     const unblock = blockLeaving(history, {
-      isAllowed: () => ownNavigationRef.current,
-      onBlocked: setLeaveTarget,
+      isAllowed: () => ownNavigationRef.current || !shouldAskBeforeLeaving(getLeaveState()),
+      onBlocked: next => {
+        const state = getLeaveState()
+        setLeaveTarget({...next, readOnlyEdits: !state.runActive && !isUnsavedNewProject(state)})
+      },
     })
     unblockLeavingRef.current = unblock
     return () => {
       unblockLeavingRef.current = null
       unblock()
     }
-  }, [askBeforeLeaving])
+  }, [askBeforeLeaving, isReadOnly])
 
   const onStopRunAndLeave = () => {
     const target = leaveTarget
@@ -3022,29 +3300,64 @@ const MapProject = () => {
 
   // Only the latest request may set the version: a slower response is for a
   // repository no longer chosen.
-  const versionsRequestRef = React.useRef(0)
+  const versionsReadRef = React.useRef(null)
+  if(!versionsReadRef.current)
+    versionsReadRef.current = createLatestRead()
+
+  // A rate-limited target read can be tried again once the app's countdown
+  // ends; until then the dialog's Try again waits.
+  const [targetReadsRetryAt, setTargetReadsRetryAt] = React.useState(0)
+  const noteTargetReadThrottle = response => {
+    if(response?.response?.status === 429)
+      setTargetReadsRetryAt(getRetryAt(getThrottlingDetails(response.response).retryAfter, Date.now()))
+  }
+  React.useEffect(() => {
+    if(!targetReadsRetryAt)
+      return
+    const timer = setTimeout(() => setTargetReadsRetryAt(0), Math.max(targetReadsRetryAt - Date.now(), 0))
+    return () => clearTimeout(timer)
+  }, [targetReadsRetryAt])
+
+  // The AutoMatch dialog's Try again repeats whichever read failed.
+  const retryTargetReads = () => {
+    if(repoStatus === 'failed')
+      fetchRepo(...repoReadRef.current.lastArgs())
+    if(versionsStatus === 'failed')
+      fetchVersions(...versionsReadRef.current.lastArgs())
+  }
 
   // A newly chosen repository gets the default version. A saved project
   // passes its own version and keeps it (OpenConceptLab/ocl_issues#2906).
   const fetchVersions = (url, savedVersion) => {
-    const request = ++versionsRequestRef.current
-    APIService.new().overrideURL(dropVersion(url)).appendToUrl('versions/?verbose=true').get().then(response => {
-      if(request !== versionsRequestRef.current)
+    const isLatest = versionsReadRef.current.begin(url, savedVersion)
+    setVersionsStatus('loading')
+    // Raw, so a rate-limited read settles as failed instead of loading
+    // forever; the app shows its countdown.
+    APIService.new().overrideURL(dropVersion(url)).appendToUrl('versions/?verbose=true').get(undefined, undefined, undefined, true).then(response => {
+      if(!isLatest() || !isMountedRef.current)
         return
-      let _versions = response.data
-      setVersions(_versions)
-      onRepoVersionChange(savedVersion === undefined ? getDefaultTargetRepoVersion(_versions) : getSavedTargetRepoVersion(_versions, savedVersion))
+      const fetchedVersions = getVersionsFromResponse(response)
+      setVersions(fetchedVersions || [])
+      setVersionsStatus(fetchedVersions ? null : 'failed')
+      noteTargetReadThrottle(response)
+      if(savedVersion === undefined)
+        onRepoVersionChange(getDefaultTargetRepoVersion(fetchedVersions))
+      else
+        onRepoVersionChange(getSavedTargetRepoVersion(fetchedVersions, savedVersion), true)
     })
   }
 
   const onRepoChange = (newRepo) => {
+    repoReadRef.current.invalidate()
     setRepo(newRepo)
+    setRepoStatus(null)
     onRepoVersionChange(false)
     if(newRepo?.url) {
       fetchVersions(newRepo.url)
     } else {
-      versionsRequestRef.current += 1
+      versionsReadRef.current.invalidate()
       setVersions([])
+      setVersionsStatus(null)
     }
   }
 
@@ -3143,18 +3456,35 @@ const MapProject = () => {
     event.stopPropagation()
     event.preventDefault()
     setAutoMatchScope(getSelectedRowIndexes().length ? 'selected' : (rowStatuses.unmapped.length ? 'unmapped' : 'all'))
+    applyAutoMatchAIDefault()
+    setMatchDialog(true)
+  }
+
+  const applyAutoMatchAIDefault = () => {
     if(inAIAssistantGroup) {
       const { runAI, applied } = getAutoMatchAIOnOpen({
         current: autoRunAIAnalysis,
         applied: autoMatchAIDefaultAppliedRef.current,
-        logsLoaded: projectLogsLoadedRef.current,
+        logsLoaded: projectLogsLoaderRef.current.isLoaded(),
         projectLogs: projectLogsRef.current,
         aiOnByDefault: aiOnByDefault(),
       })
       autoMatchAIDefaultAppliedRef.current = applied
       setAutoRunAIAnalysis(runAI)
     }
-    setMatchDialog(true)
+  }
+
+  // The project's logs, and the user's access to the OCL AI Assistant, can load
+  // after the dialog opened. The box takes its default then, unless the user
+  // has already changed it.
+  React.useEffect(() => {
+    if(matchDialog && !autoMatchAIDefaultAppliedRef.current)
+      applyAutoMatchAIDefault()
+  }, [projectLogs, inAIAssistantGroup])
+
+  const onAutoRunAIAnalysisChange = runAI => {
+    autoMatchAIDefaultAppliedRef.current = true
+    setAutoRunAIAnalysis(runAI)
   }
 
   const onAutoMatchConfigure = () => {
@@ -3174,8 +3504,12 @@ const MapProject = () => {
   // algorithms the rows the OCL AI Assistant can analyse.
   const getAutoMatchRunRows = (rows, selectedAlgos) => {
     const algos = filter(runnableAlgos, algo => selectedAlgos.includes(algo.id))
-    const scopeRows = getRowsToProcess(rows, rowStatuses, autoMatchScope, getSelectedRowIndexes(rows), getPreviewEligibleRowIndexes(rows, getMapperPreview()))
-    const maxRows = getMaxRunRows({matchAlgorithmCount: filter(algos, algo => spendsMatchQuota(algo, {canBridge})).length})
+    const scopeRows = getRowsToProcess(rows, rowStatuses, autoMatchScope, getSelectedRowIndexes(rows), getPreviewEligibleRowIndexes(rows, mapperPreview))
+    const maxRows = getMaxRunRows({
+      matchAlgorithmCount: filter(algos, algo => spendsMatchQuota(algo, {canBridge})).length,
+      // read again: another tab may have used some since this one last rendered
+      user: getProjectUser({user: getCurrentUser(), ownerAccess, isSaved: Boolean(params.projectId)})
+    })
     const firstRows = takeRunRows(scopeRows, maxRows)
     const isAIOnly = !algos.length && Boolean(inAIAssistantGroup && autoRunAIAnalysis)
     return {
@@ -3185,16 +3519,24 @@ const MapProject = () => {
     }
   }
 
-  const onGetCandidatesSubmit = (event, selectedAlgos) => {
+  // aiTurnedOff: the dialog turned the OCL AI Assistant off, not the user
+  const onGetCandidatesSubmit = (event, selectedAlgos, {aiTurnedOff = false} = {}) => {
     event.stopPropagation()
     event.preventDefault()
+    // Not on a read-only project, from a dialog opened before it turned
+    // read-only (OpenConceptLab/ocl_online#424).
+    if(readOnlyRef.current) {
+      setMatchDialog(false)
+      return
+    }
     setAlert(false)
     const algoWithoutKey = find(algosSelected, algo => selectedAlgos.includes(algo.id) && needsSessionToken(algo))
     const run = hasAutoMatchWork(selectedAlgos) ? getAutoMatchRunRows(data, selectedAlgos) : null
     if(algoWithoutKey) {
       setAlert({message: t('map_project.api_token_needed', {name: algoWithoutKey.name || algoWithoutKey.id}), severity: 'warning'})
     } else if(needsSessionLookupToken(lookupConfig, getAPIURL())) {
-      setAlert({message: t('map_project.lookup_token_needed'), severity: 'warning'})
+      // The run doesn't start, so not lookup_token_needed's "lookups go without it".
+      setAlert({message: t('map_project.auto_match_blocked_lookup_token_needed'), severity: 'warning'})
     } else if(!run?.runRows.length) {
       setAlert({message: t('map_project.auto_match_nothing_to_run'), severity: 'warning'})
     } else if(isAnyValidColumn()){
@@ -3206,7 +3548,7 @@ const MapProject = () => {
       setScispacyCandidatesStartedAt(null)
       setScispacyCandidatesEndedAt(null)
       setLoadingMatches(true)
-      getRowsResults(data, selectedAlgos, run)
+      getRowsResults(data, selectedAlgos, {...run, aiTurnedOff})
     } else {
       setAlert({message: t('map_project.no_valid_columns_for_matching')})
       setTimeout(() => setAlert(false), 10000)
@@ -3808,8 +4150,9 @@ const MapProject = () => {
   }
 
   const previewEligibleRowIndexes = React.useMemo(
-    () => getPreviewEligibleRowIndexes(data, getMapperPreview()),
-    [data, mapperQuotaCacheVersion]
+    // until the owner's answer is in, none is left out: the selection keeps its rows
+    () => isOwnerPending ? null : getPreviewEligibleRowIndexes(data, mapperPreview),
+    [data, mapperQuotaCacheVersion, ownerAccess]
   )
   const previewEligibleRowIndexSet = React.useMemo(
     () => Array.isArray(previewEligibleRowIndexes) ? new Set(previewEligibleRowIndexes.map(id => id?.toString())) : null,
@@ -3869,9 +4212,20 @@ const MapProject = () => {
     setBulkDecisionAction('')
   }, [])
 
+  // Turning read-only closes the dialogs that would change the project: a bulk
+  // decision's confirmation, and AutoMatch's.
+  React.useEffect(() => {
+    if(!isReadOnly)
+      return
+    closeBulkConfirm()
+    setMatchDialog(false)
+  }, [isReadOnly])
+
+  // A read-only project's bulk decisions aren't applied, from a menu or a
+  // dialog that was open as it turned read-only (OpenConceptLab/ocl_online#424).
   const onBulkDecisionChange = event => {
     const action = event.target.value
-    if(!action)
+    if(!action || readOnlyRef.current)
       return
     setBulkDecisionAction(action)
     openBulkConfirm(action)
@@ -3880,7 +4234,7 @@ const MapProject = () => {
   const onBulkMapTypeChange = event => {
     const nextMapType = event.target.value
     const indexes = getSelectedRowIndexes()
-    if(!indexes.length || nextMapType === bulkMapType)
+    if(!indexes.length || nextMapType === bulkMapType || readOnlyRef.current)
       return
     setBulkConfirm({action: 'map_type', count: indexes.length, mapType: nextMapType})
   }
@@ -3891,6 +4245,10 @@ const MapProject = () => {
   }
 
   const onBulkActionConfirm = () => {
+    if(readOnlyRef.current) {
+      closeBulkConfirm()
+      return
+    }
     const action = bulkConfirm?.action
     const indexes = getSelectedRowIndexes()
     GAService.recordActionEvent('MapProject', `bulk_${action}`, undefined, {
@@ -4045,9 +4403,25 @@ const MapProject = () => {
     }
     return false
   }
+  // Shows a refusal that made the AI skip rows, in a strip: above the rows with
+  // their count, or in its panel for the row asked for there (`panelRow`). A
+  // refusal whose notice doesn't fit a strip, or that has none, opens its
+  // dialog, once a run.
+  const showAILimit = (body, {count = 1, panelRow, isRun = false} = {}) => {
+    const { notice } = toLimitRefusal(body)
+    if(!fitsStrip(notice)) {
+      if(!isRun || !runPreviewLimitShownRef.current)
+        showLimitRefusal(body, 'ai')
+    } else if(isNumber(panelRow))
+      setAIRowNotices(prev => ({...prev, [panelRow]: {...notice, dismissible: true}}))
+    else
+      setAINotice({...forRows(notice, count), dismissible: true})
+  }
+
   // Opens the at-limit dialog for a preview 403. During a bulk run it opens
   // once, and the run stops sending $match (every later request would 403 too);
   // the quota cache is refreshed once when the run ends instead of per row.
+  // A run's AI step tells the user when it ends, with the rows it left.
   const handlePreviewLimitError = (value, rowId, algoId, options = {}) => {
     const response = getPreviewLimitError(value)
     if(!response)
@@ -4057,23 +4431,26 @@ const MapProject = () => {
     setIsLoadingInDecisionView(false)
     if(isNumber(rowId) && !restoreRefreshRowStage(rowId) && algoId)
       markAlgo(rowId, algoId, -2)
+    if(isRun && stopPhase === 'ai') {
+      // A superseded run's late one comes with no row, and isn't this run's.
+      if(isNumber(rowId))
+        aiLimitRef.current.refuse(response, rowId)
+      return true
+    }
     if(isRun) {
       if(stopPhase === 'match' && !matchQuotaStopRef.current)
         matchQuotaStopRef.current = response.error_code
       if(stopPhase === 'rerank' && !rerankQuotaStopRef.current)
         rerankQuotaStopRef.current = response.error_code
-      if(stopPhase === 'ai')
-        aiQuotaExhaustedRef.current = true
       if(runPreviewLimitShownRef.current)
         return true
       runPreviewLimitShownRef.current = true
-    } else {
-      if(stopPhase === 'ai')
-        aiQuotaExhaustedRef.current = true
-      if(isNumber(rowId))
-        refreshMapperQuotaCache()
-    }
-    setPreviewLimit({errorCode: response.error_code})
+    } else if(isNumber(rowId))
+      refreshMapperQuotaCache()
+    if(stopPhase === 'ai' && isNumber(rowId))
+      showAILimit(response, {panelRow: options.inPanel ? rowId : undefined})
+    else
+      showLimitRefusal(response, stopPhase)
     return true
   }
 
@@ -4158,6 +4535,12 @@ const MapProject = () => {
   const fetchAllCandidatesForRow = (algoId, _row, offset=0, _retired, scrollToBottom, _filters, forceReload=false, keepAlert=false) => {
     if(loadingMatches)
       return
+    // Matching needs the target repository, which may still be loading or
+    // may have failed to load (OpenConceptLab/ocl_issues#3067).
+    if(!repo?.id) {
+      setAlert({message: t('map_project.target_repository_not_loaded'), severity: 'error'})
+      return
+    }
     if(!keepAlert)
       setAlert(false)
     if(isAnyValidColumn()) {
@@ -4229,7 +4612,8 @@ const MapProject = () => {
       const onResponse = (response, payload) => {
         const projectContext = buildProjectContext()
         const logExtras = getAlgoLogExtras(getAlgoDef(algoId))
-        if(response?.detail) {
+        // A refusal is handled as one even without a detail.
+        if(response?.detail || isPreviewLimitError(response)) {
           if(handlePreviewLimitError(response, __row.__index, algoId))
             return
           clearRefreshRowStageSnapshot(__row.__index)
@@ -4394,7 +4778,8 @@ const MapProject = () => {
     const SCISPACY_WARMUP_MAX_MS = 10 * 60 * 1000
     const SCISPACY_ALGO_ID = 'ocl-scispacy-loinc'
     const SCISPACY_ERROR_MESSAGE = "OCL's scispacy matching service is starting up. This may take a couple minutes. You can safely leave this row and come back. Click Refresh if results aren't here in a couple of minutes."
-    const warmupStart = Date.now()
+    let warmupStart = Date.now()
+    let signInWaits = signInWait.countWaits()
     let seenWarmingUp = false
     // A run's waits end when it stops; a row matched by hand isn't stopped.
     // (abortRef stays set after a Stop, so it can't gate a manual call.)
@@ -4423,6 +4808,7 @@ const MapProject = () => {
         // scalar row_index; isBulk distinguishes a run call from a manual one.
         headers: attrHeaders({rowIndex: __row.__index, algorithmId: SCISPACY_ALGO_ID, isRunTraffic: isBulk}),
         handlesThrottle: true,
+        isCancelled,
         timeout: HEAVY_REQUEST_TIMEOUT_MS,
       }), {
         gate: getCapacityGate(service.URL),
@@ -4470,6 +4856,11 @@ const MapProject = () => {
       // until the app is up.
       if(isScispacyWarmingUp(err, seenWarmingUp)) {
         seenWarmingUp = true
+        // Time the page waited for a sign-in isn't the service's: it starts over.
+        if(signInWait.countWaits() !== signInWaits) {
+          signInWaits = signInWait.countWaits()
+          warmupStart = Date.now()
+        }
         const elapsed = Date.now() - warmupStart
         if(elapsed + SCISPACY_WARMUP_RETRY_MS > SCISPACY_WARMUP_MAX_MS) {
           markAlgo(__row.__index, SCISPACY_ALGO_ID, -2)
@@ -4533,20 +4924,9 @@ const MapProject = () => {
       // -100000 sentinel, which renders as garbage in the candidate list.
       // scheduleRerank will re-fire after ensureLoaded completes (any
       // ConceptRow with rerank_score===undefined keeps the row eligible).
-      const hasName = (typeof def.display_name === 'string' && def.display_name.trim().length > 0)
-        || (Array.isArray(def.names) && def.names.some(n => n?.name))
-      if(!hasName) return
+      if(!conceptDefHasUsableName(def)) return
       seen.add(key)
-      rows.push({
-        concept_key: key,
-        id: def.id || def.reference?.code,
-        url: def.ocl_url,
-        display_name: def.display_name,
-        names: def.names,
-        descriptions: def.descriptions,
-        source: def.source,
-        owner: def.owner
-      })
+      rows.push(buildRerankRow(def, key))
     })
     return rows
   }
@@ -4616,7 +4996,7 @@ const MapProject = () => {
       if(pendingLookups.length) {
         // Bounded, so a lookup that never settles can't stall rerank, and
         // with it a run (ocl_online#283).
-        await waitForLookups(pendingLookups, RERANK_LOOKUP_WAIT_MS, stuckLookupsRef.current)
+        await waitForLookups(pendingLookups, RERANK_LOOKUP_WAIT_MS, stuckLookupsRef.current, signInWait)
         // The run may have stopped, and another started, during the wait:
         // touch nothing of the new run's (ocl_issues#2849).
         if(isStopped())
@@ -4690,7 +5070,7 @@ const MapProject = () => {
         q: query,
         rows: latestRerankRows.length ? latestRerankRows : rerankRows,
         ...(encoderModel ? { encoder_model: encoderModel } : {})
-      }, null, {headers: attrHeaders({rowIndex: index, algorithmId: 'reranker', isRunTraffic, capacityAware: true}), handlesThrottle: true, timeout: HEAVY_REQUEST_TIMEOUT_MS}), {
+      }, null, {headers: attrHeaders({rowIndex: index, algorithmId: 'reranker', isRunTraffic, capacityAware: true}), handlesThrottle: true, isCancelled: isStopped, timeout: HEAVY_REQUEST_TIMEOUT_MS}), {
         gate: getCapacityGate(service.URL),
         isCancelled,
         onCapacity: noteCapacity,
@@ -4801,11 +5181,6 @@ const MapProject = () => {
   // ensureLoaded fills the name, writeConceptCachePatch re-fires
   // scheduleRerank for affected rows.
   const RERANK_DEBOUNCE_MS = 300
-  const conceptDefHasUsableName = (def) =>
-    Boolean(
-      (typeof def?.display_name === 'string' && def.display_name.trim().length > 0)
-      || (Array.isArray(def?.names) && def.names.some(n => n?.name))
-    )
   const scheduleRerank = (rowIndex) => {
     if(!isNumber(rowIndex) || !isMountedRef.current) return
     const stage = rowStageRef.current[rowIndex] || {}
@@ -5179,11 +5554,7 @@ const MapProject = () => {
     // any state where display_name is now usable when previously it wasn't),
     // re-fire scheduleRerank for every row that references this key. Those
     // rows became rerank-eligible at this moment and need a score.
-    const wasUsable = (typeof prev?.display_name === 'string' && prev.display_name.trim().length > 0)
-      || (Array.isArray(prev?.names) && prev.names.some(n => n?.name))
-    const nowUsable = (typeof def?.display_name === 'string' && def.display_name.trim().length > 0)
-      || (Array.isArray(def?.names) && def.names.some(n => n?.name))
-    if(!wasUsable && nowUsable && scheduleRerankRef.current) {
+    if(!conceptDefHasUsableName(prev) && conceptDefHasUsableName(def) && scheduleRerankRef.current) {
       Object.entries(rowMatchStateRef.current).forEach(([idx, rowState]) => {
         if(rowState?.concept_rows?.[key]) scheduleRerankRef.current(Number(idx))
       })
@@ -5613,6 +5984,11 @@ const MapProject = () => {
       return next.length === prev.length ? prev : next
     })
   }, [visibleRowIdKey, isRowPreviewEligible])
+  React.useEffect(() => {
+    // the owner changed to one whose projects don't take the open row
+    if(row && !isRowPreviewEligible(row))
+      onCloseDecisions()
+  }, [isRowPreviewEligible, rowIndex])
   const onDataGridCellClick = (params, event) => {
     if(params.field === '__check__')
       return
@@ -5626,7 +6002,11 @@ const MapProject = () => {
     return returnSelf ? (cached || concept) : cached
   }
 
-  const onProposedUpdate = proposedState => setProposed(prev => ({...prev, [rowIndex]: {...proposedState}}))
+  // A read-only project's proposal isn't changed (OpenConceptLab/ocl_online#424).
+  const onProposedUpdate = proposedState => {
+    if(!readOnlyRef.current)
+      editProposed({rowIndex, state: proposedState, setProposed, scheduleAutoSave})
+  }
 
   const doubleClickCallback = useDoubleClick(onCSVRowSelect, () => {});
 
@@ -6016,7 +6396,9 @@ const MapProject = () => {
   const fetchRecommendation = async (_row, resolvedPromptTemplate = null, isBulk = false) => {
     let __row = row;
     let __index = rowIndex;
-    if(isNumber(_row?.__index)){
+    // The open row's panel asks without naming a row
+    const inPanel = !isNumber(_row?.__index)
+    if(!inPanel){
       __row = _row
       __index = _row.__index
     }
@@ -6043,13 +6425,16 @@ const MapProject = () => {
     // single-row clicks always append a new entry to the analysis history.
     const isAutoMatch = Boolean(resolvedPromptTemplate)
     const existingAnalyses = analysis[__index] || []
+    // Once a limit stopped the run's AI step, this only finds out whether the
+    // row needed it.
+    const isLimitStopped = isBulk && aiLimitRef.current.isStopped()
     // After a rerank quota stop, a bulk run reaches this row without rerank
     // having waited for its lookups; wait here so the AI, and the pool
     // fingerprint, see the looked-up concepts. The wait is bounded: a lookup
     // can stay pending for good, and the run then goes ahead without it, and
     // doesn't wait on that lookup again for later rows.
-    if(isBulk && isNumber(__index)) {
-      await waitForLookups(getPendingRowLookups(rowMatchStateRef.current[__index], inFlightLookupsRef.current), AI_LOOKUP_WAIT_MS, stuckLookupsRef.current)
+    if(isBulk && isNumber(__index) && !isLimitStopped) {
+      await waitForLookups(getPendingRowLookups(rowMatchStateRef.current[__index], inFlightLookupsRef.current), AI_LOOKUP_WAIT_MS, stuckLookupsRef.current, signInWait)
       // The user may have pressed Stop while this row waited.
       if(abortRef.current || isSuperseded())
         return null
@@ -6058,9 +6443,22 @@ const MapProject = () => {
     const candidatePoolFingerprint = getCandidatePoolFingerprint(v2?.recommendable_concepts)
     const alreadyAnalyzed = isAutoMatch && hasCurrentAnalysis(existingAnalyses, candidatePoolFingerprint)
     if(isNumber(__index) && repoVersion && !alreadyAnalyzed && (v2?.recommendable_concepts?.length || 0) > 0) {
-      if(!isBulk)
+      if(isLimitStopped) {
+        aiLimitRef.current.skip(__index)
+        markRecommend(-5)
+        return null
+      }
+      if(!isBulk) {
         GAService.recordActionEvent('MapProject', 'ai_assistant_run', undefined, { mode: 'single' })
+        closeAIRowNotice(__index)
+        if(!inPanel)
+          setAINotice(null)
+      }
       markRecommend(0)
+      // a request of a run that a newer one superseded can't set the row, so it isn't another owner
+      const aiRequest = {isSuperseded}
+      const rowRequests = aiRowRequestsRef.current[__index] = aiRowRequestsRef.current[__index] || new Set()
+      rowRequests.add(aiRequest)
       let rowData = prepareRow(__row, true, true)
 
       const requestedModel = getRequestedAIModel()
@@ -6070,6 +6468,7 @@ const MapProject = () => {
         if(!activePromptTemplate?.key) {
           setAlert({message: t('map_project.ai_prompt_template_unavailable'), severity: 'error'})
           markRecommend(-3)
+          rowRequests.delete(aiRequest)
           return -3
         }
         // Single-row invocations (no caller-supplied resolvedPromptTemplate)
@@ -6097,6 +6496,7 @@ const MapProject = () => {
         let timestamp = moment().toDate()
         log({created_at: timestamp, action: 'AIRecommendation', description: errorMessage, extras: {error: errorMessage, model: requestedModel, prompt_template: getPromptTemplateRef(), prompt_template_uri: getPromptTemplateRef()?.uri}}, __index)
         setAlert({message: errorMessage, severity: 'error'})
+        rowRequests.delete(aiRequest)
         return -2
       }
       const promptTemplateRef = getPromptTemplateRef(activePromptTemplate)
@@ -6119,6 +6519,19 @@ const MapProject = () => {
       const service = APIService.new()
       service.URL = getPromptTemplateInvokeURL(activePromptTemplate, promptTemplateRef?.key)
       const invokeTs = Date.now()
+      // The reply's usage is for this person and the project the call names,
+      // whoever is signed in and whichever project is open when it lands.
+      const invokeUsername = getCurrentUser()?.username
+      const invokeProjectId = params.projectId
+      const isCancelled = isBulk ? getRunStopCheck() : undefined
+      let usageKept = false
+      // Overlapping single-row calls can land out of order, and each reply's
+      // usage is a snapshot: the last of them asks for the current count.
+      if(!isBulk) {
+        if(singleAICallsInFlightRef.current > 0)
+          singleAICallsOverlappedRef.current = true
+        singleAICallsInFlightRef.current += 1
+      }
       try {
         const response = await retryWithBackoff(
           attempt => service.request('POST', payload, undefined, {headers: {
@@ -6128,7 +6541,7 @@ const MapProject = () => {
             ...(promptTemplateRef?.key ? {'X-OCL-PROMPT-TEMPLATE-KEY': promptTemplateRef.key} : {}),
             ...(promptTemplateRef?.version ? {'X-OCL-PROMPT-TEMPLATE-VERSION': String(promptTemplateRef.version)} : {}),
             ...attrHeaders({rowIndex: __index, clientAttemptN: attempt + 1, isRunTraffic: isBulk}),
-          }}),
+          }, isCancelled}),
           {
             maxRetries: 2,
             baseDelayMs: 3000,
@@ -6137,6 +6550,8 @@ const MapProject = () => {
             isCancelled: () => abortRef.current || !isMountedRef.current,
             isRetryable: isTransientNetworkError,
             onAttemptFailed: (err, attempt) => {
+              if(err?.cancelled)
+                return
               const errorMessage = err?.response?.data?.detail || err?.message || t('unknown_error')
               const retrySuffix = attempt > 0 ? ` [Retry ${attempt}]` : ''
               log({created_at: moment().toDate(), action: 'AIRecommendation', description: `failed with ${errorMessage}${retrySuffix}`, extras: {error: errorMessage, model: requestedModel, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
@@ -6144,8 +6559,8 @@ const MapProject = () => {
           }
         )
         let timestamp = moment().toDate()
-        if(handlePreviewLimitError(response, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai'})) {
-          markRecommend(-3)
+        if(handlePreviewLimitError(response, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {
+          markRecommend(-5)
           log({created_at: timestamp, action: 'AIRecommendationLimitReached', extras: {model: requestedModel, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
           return -3
         }
@@ -6161,19 +6576,27 @@ const MapProject = () => {
         markRecommend(1)
         if(!isSuperseded())
           aiFailuresInARowRef.current = 0
+        if(isBulk && !isSuperseded())
+          aiLimitRef.current.answer(__index)
+        // The chip follows the usage the reply reports, also during a run; the
+        // project keeps the reply without it (OpenConceptLab/ocl_online#641).
+        usageKept = keepAIAssistantUsageFromReply(response.data, invokeUsername, invokeProjectId)
+        if(usageKept)
+          setAIAssistantUsageVersion(version => version + 1)
+        const reply = withoutAIAssistantUsage(response.data)
         // Record the model that answered, not the one the UI shows: the AI
         // Assistant runs the template's default for everyone but staff.
-        const modelUsed = getModelUsed(response.data) || requestedModel?.id || null
+        const modelUsed = getModelUsed(reply) || requestedModel?.id || null
         const modelUsedRef = modelUsed ? (find(AIModels, {id: modelUsed}) || {id: modelUsed, name: modelUsed}) : null
-        log({created_at: timestamp, action: 'AIRecommendation', description: get(response.data, 'output.rationale') || get(response.data, 'rationale'), extras: {...response.data, model: modelUsedRef, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
-        const resolvedTemplate = response.data?.template || {}
+        log({created_at: timestamp, action: 'AIRecommendation', description: get(reply, 'output.rationale') || get(reply, 'rationale'), extras: {...reply, model: modelUsedRef, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
+        const resolvedTemplate = reply?.template || {}
         const resolvedVersion = resolvedTemplate.version || promptTemplateRef?.version || null
         const resolvedPromptRef = {
           ...promptTemplateRef,
           version: resolvedVersion,
           uri: resolvedVersion && promptTemplateRef?.key ? `/prompts/${promptTemplateRef.key}/${resolvedVersion}/` : (promptTemplateRef?.uri || null)
         }
-        const newEntry = {...response.data, model: modelUsed, model_name: modelUsedRef?.name, prompt_template: resolvedPromptRef, prompt_template_uri: resolvedPromptRef.uri, output_locale: promptOutputLocale || null, candidate_pool_fingerprint: candidatePoolFingerprint, timestamp: timestamp, user: user.username || user.id}
+        const newEntry = {...reply, model: modelUsed, model_name: modelUsedRef?.name, prompt_template: resolvedPromptRef, prompt_template_uri: resolvedPromptRef.uri, output_locale: promptOutputLocale || null, candidate_pool_fingerprint: candidatePoolFingerprint, timestamp: timestamp, user: user.username || user.id}
         setAnalysis(prev => ({...prev, [__index]: [...(prev[__index] || []), newEntry]}))
         // Schedule a save, or leaving loses the result
         // (OpenConceptLab/ocl_issues#2833). Auto Match rows (isBulk) are saved
@@ -6184,8 +6607,21 @@ const MapProject = () => {
           scheduleAutoSave('ai_recommendation')
         return 1
       } catch (err) {
-        if(handlePreviewLimitError(err, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai'})) {
-          markRecommend(-3)
+        // It waited for a sign-in, and wasn't sent as the run was stopped meanwhile.
+        if(err?.cancelled) {
+          const stage = getCancelledAIStage({
+            skipped: aiLimitRef.current.isSkipped(__index),
+            // no other request for the row in flight, and none set it since this one began
+            owned: [...rowRequests].every(request => request === aiRequest || request.isSuperseded()) &&
+              rowStageRef.current[__index]?.recommend === 0,
+            analysed: existingAnalyses.length > 0,
+          })
+          if(stage !== null)
+            markRecommend(stage)
+          return null
+        }
+        if(handlePreviewLimitError(err, isSuperseded() ? null : __index, 'recommend', {isRun: isBulk, stopPhase: 'ai', inPanel})) {
+          markRecommend(-5)
           log({created_at: moment().toDate(), action: 'AIRecommendationLimitReached', extras: {model: requestedModel, prompt_template: promptTemplateRef, prompt_template_uri: promptTemplateRef?.uri}}, __index)
           return -3
         }
@@ -6196,8 +6632,19 @@ const MapProject = () => {
         setAlert({message: errorMessage, severity: 'error'})
         return -2
       } finally {
-        if(!isBulk)
-          refreshMapperQuotaCache()
+        rowRequests.delete(aiRequest)
+        // A reply kept for another project than the open one (it was saved
+        // while the call was in flight) leaves the open one's to ask for.
+        const keptForOpenProject = invokeProjectId === usageProjectIdRef.current
+        if(!isBulk) {
+          singleAICallsInFlightRef.current -= 1
+          const lastOfOverlapping = singleAICallsInFlightRef.current === 0 && singleAICallsOverlappedRef.current
+          if(singleAICallsInFlightRef.current === 0)
+            singleAICallsOverlappedRef.current = false
+          refreshMapperQuotaCache({usage: !usageKept || lastOfOverlapping || !keptForOpenProject})
+        } else if(usageKept && !keptForOpenProject)
+          // only the report: a run's own refresh did the capabilities
+          refreshAIAssistantUsageCache(() => setAIAssistantUsageVersion(version => version + 1), usageProjectIdRef.current)
       }
     } else {
       markRecommend(analysis[__index]?.length > 0 ? 1 : -3)
@@ -6216,6 +6663,9 @@ const MapProject = () => {
     return [70, 30]
   }
 
+  // only creating one needs the permission
+  const canUseOrgProjects = Boolean(project?.id) || (projectOwners?.[owner]?.available ?? (isOwnerPending || mapperPreview.hasOrgProjects))
+
   const getConfigurationForm = () => (
     <ConfigurationForm
       project={project}
@@ -6231,13 +6681,13 @@ const MapProject = () => {
       onRepoChange={onRepoChange}
       repoVersion={repoVersion}
       setRepoVersion={onRepoVersionChange}
-      showTargetRepoVersionError={showTargetRepoVersionError}
+      showRequiredErrors={showRequiredErrors}
       mappedSources={mappedSources}
       targetSourcesFromRows={targetSourcesFromRows}
       versions={versions}
       algos={algos}
       algosSelected={algosSelected}
-      setAlgosSelected={setAlgosSelected}
+      setAlgosSelected={onAlgosSelectedChange}
       validColumns={headers}
       columns={columns}
       isValidColumnValue={isValidColumnValue}
@@ -6262,7 +6712,9 @@ const MapProject = () => {
       canSelectAIModel={canSelectAIModel}
       canSetAIOutputLocale={canSetAIOutputLocale}
       canScispacy={canScispacy}
-      canUseOrgProjects={mapperPreview.hasOrgProjects}
+      projectOwners={projectOwners}
+      canUseOrgProjects={canUseOrgProjects}
+      isOwnerPending={isOwnerPending}
       canUseCustomAlgorithms={mapperPreview.hasCustomAlgorithms}
       scispacyEnabled={scispacyEnabled}
       setAIAssistantColumns={setAIAssistantColumns}
@@ -6291,12 +6743,22 @@ const MapProject = () => {
   )
 
 
+  const copyBlockPendingRef = React.useRef(false)
   const onCopyClick = event => {
     event.preventDefault()
     event.stopPropagation()
-    const blockReason = getNewProjectBlockReason()
+    // until the API's answer is in, the new project's page decides
+    const blockReason = projectOwners === undefined ? null : getNewProjectBlockReason(getMapperPreview(), projectOwners)
     if(blockReason) {
-      setPreviewLimit({errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason]})
+      // one at a time: a later answer would reopen a dialog already closed
+      if(copyBlockPendingRef.current)
+        return
+      copyBlockPendingRef.current = true
+      fetchNewProjectNotice(blockReason, i18n.language).then(notice => {
+        copyBlockPendingRef.current = false
+        // a refusal shown meanwhile stays
+        setPreviewLimit(shown => shown || {errorCode: NEW_PROJECT_BLOCK_ERROR_CODES[blockReason], notice})
+      })
       return
     }
     if(project?.url) {
@@ -6313,7 +6775,13 @@ const MapProject = () => {
     return minFactor
   }
 
+  // A read-only project locks every control that writes it, with its notice's
+  // reason (OpenConceptLab/ocl_online#424). Viewing, filters, export and
+  // delete stay open.
+  const editLock = isReadOnly ? (projectNotice?.notice?.tooltip || t('limit_notice.read_only')) : null
+
   return permissionDenied ? <Error403/> : newProjectBlockReason ? <Redirect to={{pathname: '/', state: {newProjectBlock: newProjectBlockReason}}} /> : (
+    <EditLockContext.Provider value={editLock}>
     <div className='col-xs-12 padding-0' style={{borderRadius: '10px', width: 'calc(100vw - 32px)'}}>
       {
         (() => {
@@ -6327,15 +6795,39 @@ const MapProject = () => {
               bridgeRepoVersion={bridgeProbeAlgo?.target_repo_version}
               limit={CANDIDATES_LIMIT}
               user={user}
-              ref={bridgeRef}
+              ref={setBridgeMatch}
               mappedRepoURLs={mappedSrcs.map(source => source.url)}
             />
         })()
       }
       {
-        loadingProject &&
+        (loadingProject || (isOwnerPending && (params.projectId || data))) &&
           <LoaderDialog open message={t('map_project.loading_project')}/>
       }
+      <Snackbar
+        open={Boolean(alert?.message)}
+        autoHideDuration={alertDuration}
+        onClose={onAlertClose}
+        anchorOrigin={{vertical: 'top', horizontal: 'center'}}
+      >
+        <Alert
+          severity={alert?.severity || 'error'}
+          onClose={onAlertClose}
+          action={
+            <IconButton
+              aria-label="close"
+              color="inherit"
+              size="small"
+              onClick={() => setAlert(false)}
+            >
+              <CloseIcon fontSize="inherit" />
+            </IconButton>
+          }
+          sx={{ width: '100%' }}
+        >
+          {alert?.message}
+        </Alert>
+      </Snackbar>
       <Split
         sizes={getSplitWidths()}
         minSize={isSplitView ? 200 : 1000}
@@ -6371,7 +6863,7 @@ const MapProject = () => {
                       </span>
                   }
                   <span style={{marginRight: '8px'}}>
-                    <MapperQuotaChip />
+                    <MapperQuotaChip projectId={params.projectId} user={user} />
                   </span>
                   {
                     scispacyCandidatesStartedAt &&
@@ -6481,8 +6973,17 @@ const MapProject = () => {
           </div>
         </Paper>
         {
+          (projectNotice || aiNotice) && !isConfigFormInline &&
+            // As wide as what's visible, not as the rows, which scroll sideways on
+            // a narrow screen
+            <div ref={projectNoticeRef} className='col-xs-12 padding-0' style={{position: 'sticky', left: 0, zIndex: 1}}>
+              {projectNotice && <LimitNotice size='strip' notice={projectNotice.notice} detail={projectNotice.detail} onDismiss={() => setProjectNotice(null)} />}
+              {aiNotice && <LimitNotice size='strip' notice={aiNotice} onDismiss={() => setAINotice(null)} />}
+            </div>
+        }
+        {
           (Boolean(rows?.length) || ROW_STATES.includes(selectedRowStatus) || searchText) &&
-            <div className='col-xs-12' style={{padding: '0', width: '100%', height: 'calc(var(--app-height) - 170px)', minWidth: '665px'}}>
+            <div className='col-xs-12' style={{padding: '0', width: '100%', height: `calc(var(--app-height) - ${170 + projectNoticeHeight}px)`, minWidth: '665px'}}>
               <div className='col-xs-12' style={{padding: '0 12px', display: 'flex', backgroundColor: SURFACE_COLORS.main, overflowX: 'auto'}}>
                 {
                   map(VIEWS, (state, view) => {
@@ -6538,30 +7039,6 @@ const MapProject = () => {
                 onSearchTextChange={setSearchText}
                 searchValue={headerRowSearch}
               />
-              <Snackbar
-                open={Boolean(alert?.message)}
-                autoHideDuration={alertDuration}
-                onClose={onAlertClose}
-                anchorOrigin={{vertical: 'top', horizontal: 'center'}}
-              >
-                <Alert
-                  severity={alert?.severity || 'error'}
-                  onClose={onAlertClose}
-                  action={
-                    <IconButton
-                      aria-label="close"
-                      color="inherit"
-                      size="small"
-                      onClick={() => setAlert(false)}
-                    >
-                      <CloseIcon fontSize="inherit" />
-                    </IconButton>
-                  }
-                  sx={{ width: '100%' }}
-                >
-                  {alert?.message}
-                </Alert>
-              </Snackbar>
               <div
                 style={{ width: '100%', height: `calc(var(--app-height) - ${getGridHeightFactor()}px)` }}
                 onPointerDownCapture={handleGridPointerDownCapture}
@@ -6732,7 +7209,7 @@ const MapProject = () => {
               setAutoMatchScope,
               selectedRowCount: selectedRowsCount,
               autoRunAIAnalysis,
-              setAutoRunAIAnalysis,
+              setAutoRunAIAnalysis: onAutoRunAIAnalysisChange,
               AIModels,
               AIModel,
               setAIModel,
@@ -6740,7 +7217,12 @@ const MapProject = () => {
               promptTemplate,
               setPromptTemplate: onPromptTemplateChange,
               repoVersion,
+              targetRepoState: getTargetRepoState(repoVersion, repoStatus, versionsStatus),
+              onRetryTargetReads: retryTargetReads,
+              retryTargetReadsWaiting: targetReadsRetryAt > 0,
               inAIAssistantGroup,
+              aiAssistant,
+              user,
               algosSelected,
               runnableAlgos,
               retrieveCandidates: autoRetrieveCandidates,
@@ -6749,15 +7231,29 @@ const MapProject = () => {
               eligibleRowIndexes: previewEligibleRowIndexes,
               matchAlgorithmIds,
               aiOnlyRowCounts,
+              lookupTokenNeeded: needsSessionLookupToken(lookupConfig, getAPIURL()),
               onConfigure: onAutoMatchConfigure
             }}
           />
           {
+            // A refusal's notice, or a read-only refusal's own sentence, in
+            // place of the limit dialog's (OpenConceptLab/ocl_online#702).
+            (previewLimit?.notice || previewLimit?.readOnly) ?
+              <LimitNotice
+                open
+                onClose={() => setPreviewLimit(null)}
+                notice={previewLimit.notice}
+                detail={previewLimit.detail}
+                errorCode={previewLimit.errorCode}
+                capability={previewLimit.capability}
+              /> :
             previewLimitQuota ?
               <QuotaDialog
                 open
                 onClose={() => setPreviewLimit(null)}
                 errorCode={previewLimitQuota.errorCode}
+                capability={previewLimit.capability}
+                owner={previewLimit.owner}
                 meter={previewLimitQuota.meter}
                 surface={MAPPER_QUOTA_SURFACE[previewLimitQuota.meter]}
               /> :
@@ -6765,6 +7261,9 @@ const MapProject = () => {
                 open={Boolean(previewLimit)}
                 onClose={() => setPreviewLimit(null)}
                 errorCode={previewLimit?.errorCode}
+                capability={previewLimit?.capability}
+                owner={previewLimit?.owner}
+                phase={previewLimit?.phase}
               />
           }
       </Paper>
@@ -6818,15 +7317,21 @@ const MapProject = () => {
                   }}
                 />
                 <div className='col-xs-12' style={{padding: '0 0 8px 78px'}}>
-                  <Button size='small' disabled={rowStatuses.reviewed.includes(rowIndex) || decisions[rowIndex] === 'none' || !decisions[rowIndex]} color='primary' onClick={() => onReviewDone(true)} variant='contained' sx={{textTransform: 'none'}}>
+                  <LockTooltip title={editLock}>
+                  <Button size='small' disabled={Boolean(editLock) || rowStatuses.reviewed.includes(rowIndex) || decisions[rowIndex] === 'none' || !decisions[rowIndex]} startIcon={editLock ? <LockMark /> : undefined} color='primary' onClick={() => onReviewDone(true)} variant='contained' sx={{textTransform: 'none'}}>
                     {t('map_project.approve_and_next')}
                   </Button>
-                  <Button size='small' disabled={rowStatuses.reviewed.includes(rowIndex) || decisions[rowIndex] === 'none' || !decisions[rowIndex]} color='primary' onClick={() => onReviewDone(false)} variant='outlined' sx={{textTransform: 'none', marginLeft: '8px'}}>
+                  </LockTooltip>
+                  <LockTooltip title={editLock}>
+                  <Button size='small' disabled={Boolean(editLock) || rowStatuses.reviewed.includes(rowIndex) || decisions[rowIndex] === 'none' || !decisions[rowIndex]} startIcon={editLock ? <LockMark /> : undefined} color='primary' onClick={() => onReviewDone(false)} variant='outlined' sx={{textTransform: 'none', marginLeft: '8px'}}>
                     {t('map_project.approve')}
                   </Button>
-                  <Button size='small' disabled={decisions[rowIndex] === 'none' || !decisions[rowIndex]} color='error' onClick={(event) => onDecisionChange(event, 'rejected')} variant='outlined' sx={{textTransform: 'none', marginLeft: '8px'}}>
+                  </LockTooltip>
+                  <LockTooltip title={editLock}>
+                  <Button size='small' disabled={Boolean(editLock) || decisions[rowIndex] === 'none' || !decisions[rowIndex]} startIcon={editLock ? <LockMark /> : undefined} color='error' onClick={(event) => onDecisionChange(event, 'rejected')} variant='outlined' sx={{textTransform: 'none', marginLeft: '8px'}}>
                     {t('map_project.reject')}
                   </Button>
+                  </LockTooltip>
                 </div>
                 <Divider sx={{width: '100%'}} />
                 <div className='col-xs-12 padding-0'>
@@ -6855,6 +7360,8 @@ const MapProject = () => {
                       onChange={onProposedUpdate}
                       proposed={proposed[rowIndex]}
                       onSubmit={(event, state) => {
+                        if(readOnlyRef.current)
+                          return
                         if(state)
                           setProposed(prev => ({...prev, [rowIndex]: {...state}}))
                         onDecisionChange(event, 'propose')
@@ -6863,6 +7370,10 @@ const MapProject = () => {
                       row={row}
                       columns={columns}
                     />
+                }
+                {
+                  decisionTab === 'candidates' && isSplitView && aiRowNotices[rowIndex] &&
+                    <LimitNotice size='strip' notice={aiRowNotices[rowIndex]} onDismiss={() => closeAIRowNotice(rowIndex)} sx={{clear: 'both'}} />
                 }
                 {
                   decisionTab === 'candidates' && isSplitView &&
@@ -6940,7 +7451,7 @@ const MapProject = () => {
                 }
                 {
                   decisionTab === 'discuss' && isSplitView &&
-                    <Discuss logs={logs[rowIndex]} onAdd={comment => comment ? log({action: 'commented', description: comment}) : null} />
+                    <Discuss logs={logs[rowIndex]} onAdd={comment => comment ? onComment(comment) : null} />
                 }
               </div>
             </> :
@@ -6949,7 +7460,7 @@ const MapProject = () => {
         }
     </Paper>
     </Split>
-      <Dialog open={Boolean(leaveTarget) && isUnsavedNew && !isRunActive} onClose={() => !isSavingToLeave && setLeaveTarget(null)} maxWidth='xs' fullWidth>
+      <Dialog open={Boolean(leaveTarget) && !leaveTarget.readOnlyEdits && isUnsavedNew && !isRunActive} onClose={() => !isSavingToLeave && setLeaveTarget(null)} maxWidth='xs' fullWidth>
         <DialogTitle>{t('map_project.leave_unsaved_title')}</DialogTitle>
         <DialogContent>
           <Typography component='p' sx={{fontSize: '14px', color: 'surface.dark'}}>
@@ -6968,11 +7479,27 @@ const MapProject = () => {
           </Button>
         </DialogActions>
       </Dialog>
-      <Dialog open={Boolean(leaveTarget) && (isRunActive || !isUnsavedNew)} onClose={() => setLeaveTarget(null)} maxWidth='xs' fullWidth>
+      <Dialog open={Boolean(leaveTarget?.readOnlyEdits)} onClose={() => setLeaveTarget(null)} maxWidth='xs' fullWidth>
+        <DialogTitle>{t('map_project.leave_read_only_title')}</DialogTitle>
+        <DialogContent>
+          <Typography component='p' sx={{fontSize: '14px', color: 'surface.dark'}}>
+            {t('map_project.leave_read_only_body')}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setLeaveTarget(null)} color='secondary' sx={{textTransform: 'none'}}>
+            {t('map_project.stay')}
+          </Button>
+          <Button onClick={onLeaveUnsaved} color='error' variant='contained' sx={{textTransform: 'none'}}>
+            {t('map_project.leave')}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog open={Boolean(leaveTarget) && !leaveTarget.readOnlyEdits && (isRunActive || !isUnsavedNew)} onClose={() => setLeaveTarget(null)} maxWidth='xs' fullWidth>
         <DialogTitle>{t('map_project.leave_while_running_title')}</DialogTitle>
         <DialogContent>
           <Typography component='p' sx={{fontSize: '14px', color: 'surface.dark'}}>
-            {t(project?.id ? 'map_project.leave_while_running_body' : 'map_project.leave_while_running_body_unsaved')}
+            {t(getRunLeaveMessageKey({projectId: project?.id, readOnly: isReadOnly}))}
           </Typography>
         </DialogContent>
         <DialogActions>
@@ -6985,8 +7512,9 @@ const MapProject = () => {
         </DialogActions>
       </Dialog>
       {
+        // Once the project is deleted, the dialog's own redirect leaves without asking.
         deleteProject && project?.id &&
-          <MapProjectDeleteConfirmDialog open={deleteProject} onClose={() => setDeleteProject(false)} onDeleted={() => { autosaveSchedulerRef.current.cancel(); refreshMapperQuotaCache() }} project={project} />
+          <MapProjectDeleteConfirmDialog open={deleteProject} onClose={() => setDeleteProject(false)} onDeleted={() => { autosaveSchedulerRef.current.cancel(); ownNavigationRef.current = true; refreshMapperQuotaCache() }} project={project} />
       }
       <ConceptDetailsPanel
         payload={showItem}
@@ -7008,6 +7536,7 @@ const MapProject = () => {
         onClose={() => setOpenImportToCollection(false)}
       />
     </div>
+    </EditLockContext.Provider>
   )
 }
 

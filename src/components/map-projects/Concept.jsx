@@ -87,7 +87,7 @@ export const localizedNameColumn = (inputLocale, locales) => ({
 })
 
 
-const Item = ({candidate, conceptDefinition, conceptRow, bridgeConceptDefinition, bridgeContributors, contributingAlgorithms, contributingAlgorithmIds, openConceptPanel, AIRecommendedCandidateId, AIAlternateCandidateIds, onMap, isSelectedForMap, noScore, repoVersion, inputLocale, matchedName, isAIRecommended, isAIAlternate, showAlgo, candidatesScore, algoScoreFirst, placeholderMap, bridgeChild}) => {
+const Item = ({candidate, conceptDefinition, conceptRow, bridgeConceptDefinition, bridgeContributors, contributingAlgorithms, contributingAlgorithmIds, openConceptPanel, AIRecommendedCandidateId, AIAlternateCandidateIds, onMap, isSelectedForMap, noScore, repoVersion, isTargetLoading, inputLocale, matchedName, isAIRecommended, isAIAlternate, showAlgo, candidatesScore, algoScoreFirst, placeholderMap, bridgeChild}) => {
   const conceptToMap = conceptForMapping({candidate, conceptDefinition, conceptRow, bridgeConceptDefinition})
   const idLabel = conceptDefinition?.id || conceptDefinition?.reference?.code
   const sourceLabel = conceptDefinition?.source
@@ -185,7 +185,7 @@ const Item = ({candidate, conceptDefinition, conceptRow, bridgeConceptDefinition
           <div className='col-xs-12 padding-0'>
             {!bridgeConceptDefinition && <MatchedName matchedName={matchedName} />}
             <div className='col-xs-12 padding-0'>
-              <ConceptSummaryProperties concept={conceptDefinition} repoVersion={repoVersion} />
+              <ConceptSummaryProperties concept={conceptDefinition} repoVersion={repoVersion} isTargetLoading={isTargetLoading} />
             </div>
             {
               showAlgo && algoChips.length ?
@@ -337,7 +337,7 @@ const legacyToRowView = (legacy) => {
 // `inputLocale` is the project's input language: each concept leads with its
 // name in it. `locales` is the project's name-locale filter, which hides a
 // matched name in any other language.
-const Concept = ({_id, firstChild, lastChild, concept, openConceptPanel, isShown, onCardClick, onMap, isSelectedForMap, noScore, repoVersion, isAIRecommended, sx, notClickable, inputLocale, locales, showAlgo, candidatesScore, algoScoreFirst, asTarget, AIRecommendedCandidateId, AIAlternateCandidateIds, targetCanonical, targetRelativeUrl}) => {
+const Concept = ({_id, firstChild, lastChild, concept, openConceptPanel, isShown, onCardClick, onMap, isSelectedForMap, noScore, repoVersion, isTargetLoading, isAIRecommended, sx, notClickable, inputLocale, locales, showAlgo, candidatesScore, algoScoreFirst, asTarget, AIRecommendedCandidateId, AIAlternateCandidateIds, targetCanonical, targetRelativeUrl}) => {
   const rowView = concept?.conceptDefinition ? concept : legacyToRowView(concept)
   if(!rowView?.conceptDefinition) return null
   const { type, candidate, conceptDefinition, conceptRow, bridgeConceptDefinition, bridgeChildren, bridgeContributors, contributingAlgorithmIds, contributingAlgorithms } = rowView
@@ -362,6 +362,7 @@ const Concept = ({_id, firstChild, lastChild, concept, openConceptPanel, isShown
 
   const baseProps = {
     id: idForUI,
+    isTargetLoading: isTargetLoading,
     _id: _id,
     notClickable: notClickable,
     firstChild: firstChild,

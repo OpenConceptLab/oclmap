@@ -66,6 +66,8 @@ export const ES_BATCH_SIZE = 50
 export const CANDIDATES_LIMIT = 30
 
 export const ROW_STAGES = {
+  // a limit made the OCL AI Assistant skip the row: not run, retry
+  '-5': 'skipped',
   // the server stayed too busy: not run, retry (ocl_issues#2849)
   '-4': 'throttled',
   '-3': 'na',

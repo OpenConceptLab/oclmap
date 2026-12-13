@@ -14,9 +14,9 @@ import useLimitAction from './useLimitAction'
 // The frame every limit dialog shares: what was refused, then any next step
 // the connected service sends (OpenConceptLab/ocl_online#367), which opens
 // in a new tab.
-const LimitDialog = ({open, onClose, errorCode, title, children}) => {
+const LimitDialog = ({open, onClose, errorCode, capability, owner, title, children}) => {
   const { t } = useTranslation()
-  const { action, onActionClick } = useLimitAction(open, errorCode)
+  const { action, onActionClick } = useLimitAction(open, errorCode, capability, owner)
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth='sm' fullWidth>
@@ -46,7 +46,7 @@ const LimitDialog = ({open, onClose, errorCode, title, children}) => {
               rel='noopener noreferrer'
               variant='contained'
               endIcon={<OpenInNewIcon />}
-              sx={{textTransform: 'none', borderRadius: '100px', flexShrink: 0, '&, &:hover, &:focus, &:active': {color: 'primary.contrastText', textDecoration: 'none'}, '&:focus:not(:focus-visible)': {outline: 'none'}}}
+              sx={{textTransform: 'none', borderRadius: '100px', flexShrink: 0, '&, &:hover, &:focus, &:active': {color: 'primary.contrastText', textDecoration: 'none'}}}
             >
               {action.label}
             </Button>

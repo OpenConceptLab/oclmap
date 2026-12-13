@@ -27,7 +27,7 @@ globalThis.document = {
 const {
   isSSOSessionEnabled, buildSilentAuthURL, silentSignIn, ensureIdToken,
   buildSSOLogoutURL, prepareSignOut, takeSigninToResume, settleForcedSignOut, renewSessionSilently,
-  FORCED_SIGN_OUT_WINDOW_MS,
+  FORCED_SIGN_OUT_WINDOW_MS, allowPersonSwitch, takePersonSwitch,
 } = await import('../ssoSession.js')
 
 const reset = () => { appended.length = 0 }
@@ -240,6 +240,34 @@ test('the sign-in callback is left alone and settles the forced sign-out', () =>
   assert.equal(takeSigninToResume({ pathname: '/', search: '?code=code-1&state=s' }, 2000), null)
   settleForcedSignOut()
   assert.equal(takeSigninToResume(home, 2000), null)
+})
+
+const useLocalStorage = () => {
+  const store = {}
+  globalThis.localStorage = {
+    getItem: key => store[key] ?? null, setItem: (key, value) => { store[key] = String(value) }, removeItem: key => { delete store[key] },
+  }
+}
+
+test('someone else is signed out only right after the button that asks for it, and once', () => {
+  useSessionStorage()
+  useLocalStorage()
+  assert.equal(takePersonSwitch(1000), false)
+  allowPersonSwitch(1000)
+  assert.equal(takePersonSwitch(2000), true)
+  assert.equal(takePersonSwitch(3000), false)
+  allowPersonSwitch(1000)
+  assert.equal(takePersonSwitch(1000 + 60 * 1000), false)
+})
+
+test('signing someone else out goes on to the sign-in, even just after a forced sign-out', () => {
+  useSessionStorage()
+  useLocalStorage()
+  signOut({ now: 1000 })
+  assert.equal(signOut({ now: 2000 }).signInAgain, false)
+  allowPersonSwitch(3000)
+  takePersonSwitch(3000)
+  assert.equal(signOut({ now: 3000 }).signInAgain, true)
 })
 
 test('unavailable storage never throws', () => {

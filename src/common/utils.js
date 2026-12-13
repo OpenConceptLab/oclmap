@@ -13,12 +13,16 @@ import {
   DATE_FORMAT, TIME_FORMAT, DATETIME_FORMAT, OCL_SERVERS_GROUP, OCL_FHIR_SERVERS_GROUP, HAPI_FHIR_SERVERS_GROUP,
   OPENMRS_URL, DEFAULT_FHIR_SERVER_FOR_LOCAL_ID, OPERATIONS_PANEL_GROUP
 } from './constants';
+import axios from 'axios';
 import APIService from '../services/APIService';
 import GAService from '../services/GAService';
-import { ensureIdToken, prepareSignOut, settleForcedSignOut, renewSessionSilently } from './ssoSession';
+import { requestWithCapacityRetry } from '../services/capacity'
+import { ensureIdToken, prepareSignOut, settleForcedSignOut, renewSessionSilently, silentSignIn } from './ssoSession';
+import { createSignInWait, createSignOut, createRenewal } from './signInWait';
 import { SERVER_CONFIGS } from './serverConfigs';
 import { legacyHashRoute, isSameSitePath } from './history';
 import { resolveV3URL, resolveIntegratedV3URL } from './appUrls';
+import { getAIAssistantUsage, keepAIAssistantUsage, refreshAIAssistantUsage } from './aiAssistantUsage';
 
 export const currentPath = () => window.location.pathname;
 
@@ -121,11 +125,17 @@ export const toOwnerURI = uri => uri && uri.split('/').splice(0, 3).join('/') + 
 
 export const headFirst = versions => compact([find(versions, version => (version.version || version.id) === 'HEAD'), ...reject(versions, version => (version.version || version.id) === 'HEAD')]);
 
-export const currentUserToken = () => localStorage.token;
+// A page that waits for a sign-in is still its person's (getCurrentUser), but the
+// browser's token can be dead, or someone else's: nothing may use it.
+export const currentUserToken = () => signInWait.isWaiting() ? undefined : localStorage.token;
 
-export const isLoggedIn = () => Boolean(currentUserToken());
+export const isLoggedIn = () => signInWait.isWaiting() || Boolean(localStorage.token);
 
 export const getCurrentUser = () => {
+  const waitingPerson = signInWait.getWaitingPerson()
+  if(waitingPerson)
+    return waitingPerson
+
   const data = localStorage.user;
   if(data)
     return JSON.parse(data);
@@ -246,7 +256,7 @@ export const arrayToCSV = objArray => {
 }
 
 export const refreshCurrentUserCache = (callback, onFailure) => {
-  APIService.user().get(null, null, {includeAuthGroups: true, includeSubscribedOrgs: true, includeFollowing: true, includeCapabilities: true}).then(response => {
+  APIService.user().get(null, null, USER_CACHE_QUERY).then(response => {
     if(response?.status === 200) {
       localStorage.setItem('user', JSON.stringify(response.data));
       if(callback) callback(response);
@@ -271,6 +281,43 @@ export const refreshCurrentUserCapabilitiesCache = callback => {
     }
   });
 }
+
+// Asks the OCL AI Assistant what it has counted for this person
+// (OpenConceptLab/ocl_online#641).
+// Refreshes the capabilities and, beside them, the OCL AI Assistant's usage
+// report, which is asked for only with the OCL AI Assistant permission: if the
+// cached permissions lacked it, it's asked for again once fresh ones arrive.
+// `usage: false` skips the report, which is the one for map project `project`
+// (none for a project not saved yet). Each callback runs when its part changed.
+export const refreshCapabilitiesAndAIAssistantUsage = ({onCapabilities, onUsage, usage = true, project}) => {
+  const hadAIAssistant = hasCapability(getCurrentUser(), 'users.mapper_ai_assistant')
+  refreshCurrentUserCapabilitiesCache(() => {
+    onCapabilities()
+    if(usage && !hadAIAssistant)
+      refreshAIAssistantUsageCache(onUsage, project)
+  })
+  if(usage)
+    refreshAIAssistantUsageCache(onUsage, project)
+}
+
+export const refreshAIAssistantUsageCache = (callback, project) => {
+  const user = getCurrentUser()
+  if(!hasCapability(user, 'users.mapper_ai_assistant'))
+    return
+  refreshAIAssistantUsage({
+    get: axios.get,
+    storage: localStorage,
+    baseURL: window.AI_ASSISTANT_API_URL || process.env.AI_ASSISTANT_API_URL,
+    token: currentUserToken(),
+    username: user?.username,
+    project,
+  }).then(changed => changed && callback && callback())
+}
+
+// Keeps the usage an OCL AI Assistant reply carries for `username`, the person
+// signed in when the request was sent, and `project`, the map project it named.
+// Returns whether it kept one.
+export const keepAIAssistantUsageFromReply = (reply, username, project) => keepAIAssistantUsage(localStorage, username, reply, project)
 
 export const replaceCurrentUserCacheWith = data => localStorage.setItem('user', JSON.stringify(data));
 
@@ -626,32 +673,55 @@ export const getRandomColor = () => `#${Math.floor(Math.random()*16777215).toStr
 
 const exchangeSilentCode = body => APIService.users().appendToUrl('oidc/code-exchange/').post(body, false).then(res => res.data);
 
-// Several requests can be turned down at once; the first one decides, so later ones can't undo its sign-out.
-let signingOut = null
-export const logoutUser = (...args) => {
-  signingOut = signingOut || ensureIdToken(exchangeSilentCode).then(() => signOutUser(...args)).catch(error => {
-    signingOut = null
-    throw error
-  })
-  return signingOut
+// Its order, and renewOrSignOut's, are in signInWait.js, where node can test them.
+export const logoutUser = createSignOut({
+  lookUpIdToken: () => ensureIdToken(exchangeSilentCode),
+  signOut: (redirectToLogin, forced) => signOutUser(redirectToLogin, forced),
+})
+
+const USER_CACHE_QUERY = {includeAuthGroups: true, includeSubscribedOrgs: true, includeFollowing: true, includeCapabilities: true}
+
+const storeTokens = tokens => {
+  localStorage.setItem('token', tokens.access_token)
+  localStorage.setItem('id_token', tokens.id_token)
+  settleForcedSignOut()
 }
 
-// The API turned the token down: renew it silently while the Keycloak session lives on, and sign out only if
-// that fails. The reload sends every request again with the new token.
-let renewing = null
-export const renewOrSignOut = () => {
-  renewing = renewing || renewSessionSilently(exchangeSilentCode).then(tokens => {
-    if(!tokens?.id_token)
-      return logoutUser(true, true)
+// With work to lose, the page waits for the sign-in here instead (OpenConceptLab/ocl_issues#3086).
+// Its own two requests go straight out, as every other one waits for them, and
+// within a time limit.
+const sendNow = request => axios({...request, timeout: 15000})
+export const signInWait = createSignInWait({
+  getToken: () => localStorage.token,
+  getUser: getCurrentUser,
+  // Tried once more after a network or gateway error: nobody may be there to sign in again.
+  readUser: token => requestWithCapacityRetry(
+    () => sendNow(APIService.user().getRequest('GET', null, token, {}, USER_CACHE_QUERY)), {maxRetries: 1, maxWaitMs: 15000}
+  ).then(({ ok, response, error }) => ok ? response.data : Promise.reject(error)),
+  renew: () => silentSignIn(
+    body => sendNow(APIService.users().appendToUrl('oidc/code-exchange/').getRequest('POST', body, false, {})).then(response => response.data)
+  ).then(tokens => tokens?.id_token ? tokens : null),
+  keepOtherSession: tokens => localStorage.setItem('id_token', tokens.id_token),
+  keepSignIn: (tokens, user) => {
+    if(tokens)
+      storeTokens(tokens)
+    localStorage.setItem('user', JSON.stringify(user))
+  },
+})
+
+export const renewOrSignOut = createRenewal({
+  renew: () => renewSessionSilently(exchangeSilentCode),
+  keepsPage: () => signInWait.keepsPage(),
+  checkSignIn: () => signInWait.checkSignIn(),
+  signOut: logoutUser,
+  // The reload sends every request again with the new token.
+  useTokens: (tokens, staysInstead) => {
     localStorage.removeItem('server_configs')
-    localStorage.setItem('token', tokens.access_token)
-    localStorage.setItem('id_token', tokens.id_token)
-    settleForcedSignOut()
-    const reload = () => window.location.reload()
-    refreshCurrentUserCache(reload, reload)
-  })
-  return renewing
-}
+    storeTokens(tokens)
+    const reload = () => staysInstead() || window.location.reload()
+    return refreshCurrentUserCache(reload, reload)
+  },
+})
 
 const signOutUser = (redirectToLogin, forced) => {
   const clearTokens = () => {
@@ -1166,8 +1236,10 @@ export const toCamelCase = str => {
 
 export const hasCapability = (user, capability) => Boolean((user || getCurrentUser())?.permissions?.includes(capability))
 
-export const getMapperPreview = () => {
-  const user = getCurrentUser()
+// `projectId`: the map project whose OCL AI Assistant report to include.
+// `user`: the signed-in person as they are on a map project (capabilityNote.js),
+// else on their own.
+export const getMapperPreview = ({projectId, user = getCurrentUser()} = {}) => {
   const capabilities = user?.capabilities || []
   const toMeter = key => {
     const entry = capabilities.find(c => c.name === key) || {}
@@ -1193,13 +1265,22 @@ export const getMapperPreview = () => {
     rowsPerProject: toCap('mapper.rows_per_project'),
     matchOperations: toMeter('mapper.match_operations'),
     aiAssistantCalls: toMeter('ai_assistant.calls'),
+    aiAssistantUsage: getAIAssistantUsage(localStorage, user?.username, projectId),
   }
 }
 
-export const getNewProjectBlockReason = (preview = getMapperPreview()) => {
+// The first of `projectOwners` (components/common/capabilityNote.js) that can
+// own a new project, else null.
+export const getAvailableOwner = owners =>
+  Object.keys(owners || {}).find(url => owners[url].available) || null
+
+// `projectOwners`: which organizations can own a new project of theirs, when
+// the API says (capabilityNote.js). Their own projects don't matter for those.
+export const getNewProjectBlockReason = (preview = getMapperPreview(), projectOwners = null) => {
   if(isAdminUser())
     return null
   if(!preview.hasAccess) return 'access'
+  if(getAvailableOwner(projectOwners)) return null
   const { projects } = preview
   if(projects.limit === null || projects.limit === undefined) return 'projects_not_entitled'
   if(!projects.unlimited && projects.remaining <= 0) return 'projects'

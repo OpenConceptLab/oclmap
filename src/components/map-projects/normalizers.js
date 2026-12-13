@@ -636,6 +636,21 @@ const trimDescription = (d) => {
 }
 
 /**
+ * The most names one candidate sends to the AI Assistant or the reranker,
+ * counted after duplicates are dropped: a backstop for runaway lists, set
+ * above what nearly every concept in LOINC, CIEL and ICD-11 carries
+ * (OpenConceptLab/ocl_issues#3088, OpenConceptLab/ocl_issues#3106).
+ */
+export const MAX_NAMES_PER_CANDIDATE = 50
+
+// `FULLY_SPECIFIED` (CIEL, LOINC) and `Fully Specified` (ICD-11) alike.
+const isFullySpecified = (nameType) =>
+  typeof nameType === 'string' && nameType.toLowerCase().replace(/[^a-z]/g, '') === 'fullyspecified'
+
+// The names kept first past the cap.
+const isPriorityName = (n) => n.locale_preferred === true || isFullySpecified(n.name_type)
+
+/**
  * Filter a list of `names[*]` entries by primary-subtag match against the
  * effective locale set, then trim each surviving entry to the LLM-relevant
  * fields. Names with no `locale` field pass through (defensive — typically
@@ -649,6 +664,12 @@ const trimDescription = (d) => {
  *     keep their full multi-locale set.
  *   - `effectiveLocales` populated → keep entries whose locale's primary
  *     subtag is in the set (case-insensitive), plus entries with no locale.
+ *   - A name repeated with the same name, locale and name type is sent once,
+ *     where it first appears, marked `locale_preferred` if any copy is.
+ *   - Past `MAX_NAMES_PER_CANDIDATE`, the preferred and fully specified names
+ *     are kept first, then names in the requested locales, then the rest, each
+ *     group in the source's order; the names kept stay in the source's order.
+ *     A list within the cap comes back in full and in order.
  *
  * Pure.
  */
@@ -657,15 +678,31 @@ export const filterAndTrimNames = (names, effectiveLocales) => {
   const set = new Set(uniqByPrimarySubtag(effectiveLocales))
   const filterActive = set.size > 0
   const out = []
+  const seen = new Map()
   for (const n of names) {
     if (!n) continue
     if (filterActive && n.locale) {
       const tag = primarySubtag(n.locale)
       if (tag && !set.has(tag)) continue
     }
-    out.push(trimName(n))
+    const trimmed = trimName(n)
+    const key = JSON.stringify([trimmed.name, trimmed.locale, trimmed.name_type])
+    const kept = seen.get(key)
+    if (kept) {
+      if (trimmed.locale_preferred) kept.locale_preferred = true
+      continue
+    }
+    seen.set(key, trimmed)
+    out.push(trimmed)
   }
-  return out
+  if (out.length <= MAX_NAMES_PER_CANDIDATE) return out
+  const rank = (n) => {
+    if (isPriorityName(n)) return 0
+    return set.has(primarySubtag(n.locale)) ? 1 : 2
+  }
+  // Array sort is stable, so each rank keeps the source's order.
+  const keep = new Set([...out].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_NAMES_PER_CANDIDATE))
+  return out.filter(n => keep.has(n))
 }
 
 /**
@@ -738,6 +775,95 @@ export const buildRecommendableConceptEntry = ({
   if (def.retired === true) entry.retired = true
   return entry
 }
+
+// The whitespace Python's str.strip() removes, which oclapi2's reranker trims
+// names by. JavaScript's trim() differs: it also strips U+FEFF, and keeps
+// U+001C-U+001F and U+0085.
+const PY_SPACE = '\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0                　'
+
+// A name stripped as Python strips it; blank names give ''. Scanned in from
+// each end, not by a trailing-space regex, which is quadratic on a long run of
+// inner spaces.
+const pyStrip = (name) => {
+  let start = 0
+  let end = name.length
+  while (start < end && PY_SPACE.includes(name[start])) start++
+  while (end > start && PY_SPACE.includes(name[end - 1])) end--
+  return name.slice(start, end)
+}
+
+/**
+ * Whether a ConceptDefinition can be sent to the reranker: it has a display
+ * name, or a name, given as an object or as a non-blank plain string. Pure.
+ */
+export const conceptDefHasUsableName = (def) => Boolean(
+  (typeof def?.display_name === 'string' && def.display_name.trim().length > 0)
+  || (Array.isArray(def?.names) && def.names.some(n => (typeof n === 'string' ? pyStrip(n) : n?.name)))
+)
+
+// Names keyed by `keyOf`, each key once and none matching `displayKey`. A key
+// keeps its first copy's place and spelling, and takes a later copy's tags
+// when that copy is preferred or fully specified, so the cap still keeps it
+// first.
+const dedupeNames = (names, keyOf, displayKey) => {
+  const out = []
+  const at = new Map()
+  for (const entry of names) {
+    const key = keyOf(entry.name)
+    if (key === displayKey) continue
+    const i = at.get(key)
+    if (i === undefined) {
+      at.set(key, out.length)
+      out.push(entry)
+    } else if (isPriorityName(entry) && !isPriorityName(out[i])) {
+      out[i] = { ...entry, name: out[i].name }
+    }
+  }
+  return out
+}
+
+const caseFolded = (name) => pyStrip(name).toLowerCase()
+
+/**
+ * The names oclapi2's reranker scores, in their order. A name may be a plain
+ * string; strings become `{ name }`. Retired and blank names are skipped;
+ * retired ones are left out here because the trim drops the flag the reranker
+ * skips them by. The reranker scores the display name on its own and counts
+ * each text once, trimmed and case-insensitive. So a spelling is sent once,
+ * trimmed as Python trims, and none repeating the display name. Only past the
+ * cap are spellings that differ in case alone counted once too: browsers and
+ * the server can lowercase some characters differently, since their Unicode
+ * versions differ, so a list within the cap keeps them all. Pure.
+ */
+const rerankableNames = (names, displayName) => {
+  const display = typeof displayName === 'string' ? displayName : ''
+  const scorable = []
+  for (const n of names) {
+    const entry = typeof n === 'string' ? { name: n } : n
+    if (typeof entry?.name !== 'string' || entry.retired || !pyStrip(entry.name)) continue
+    scorable.push(entry)
+  }
+  const spellings = dedupeNames(scorable, pyStrip, pyStrip(display))
+  if (spellings.length <= MAX_NAMES_PER_CANDIDATE) return spellings
+  return dedupeNames(spellings, caseFolded, caseFolded(display))
+}
+
+/**
+ * One `$rerank` row from a ConceptDefinition; `concept_key` is the passthrough
+ * the response is matched back by. Its names are the ones the reranker scores,
+ * each text once, trimmed and capped as for the AI Assistant but not filtered
+ * by locale (OpenConceptLab/ocl_issues#3106). Pure.
+ */
+export const buildRerankRow = (def, key) => ({
+  concept_key: key,
+  id: def.id || def.reference?.code,
+  url: def.ocl_url,
+  display_name: def.display_name,
+  names: Array.isArray(def.names) ? filterAndTrimNames(rerankableNames(def.names, def.display_name), []) : def.names,
+  descriptions: def.descriptions,
+  source: def.source,
+  owner: def.owner
+})
 
 /**
  * Apply L-3 (drop constant `concept_class` / `datatype`) across a built

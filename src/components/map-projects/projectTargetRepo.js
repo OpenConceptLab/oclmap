@@ -1,4 +1,21 @@
 export const getTargetRepoVersionId = repoVersion => repoVersion?.id || repoVersion?.version || ''
+
+// The versions in a reply to GET versions/, or null when the read failed:
+// APIService resolves a failed read with the error (raw), its body or its
+// message, not with a response holding a list.
+export const getVersionsFromResponse = response => Array.isArray(response?.data) ? response.data : null
+
+// What the AutoMatch dialog shows for the target repository
+// (OpenConceptLab/ocl_issues#3067), given its reads' statuses (the repository
+// and its versions): 'loading' while any runs, 'failed' if any failed,
+// 'loaded' once a version is chosen, and null when none is.
+export const getTargetRepoState = (repoVersion, ...readStatuses) => {
+  if(readStatuses.includes('loading'))
+    return 'loading'
+  if(readStatuses.includes('failed'))
+    return 'failed'
+  return repoVersion?.version_url ? 'loaded' : null
+}
 export const getTargetRepoVersionFromUrl = url => {
   const parts = (url || '').split('/').filter(Boolean)
   return parts[4] || ''
@@ -60,6 +77,17 @@ export const getDefaultBridgeRepoVersion = versions => {
     return latestReleasedLLMVersion
 
   return versions.find(isLLMBridgeRepoVersion) || false
+}
+
+// A bridge algorithm's source canonical URL, looked up for `request` (the
+// algorithm's key, its bridge source URL and its canonical URL when asked),
+// applied to the latest algorithms: only while that algorithm still bridges
+// from that source, and not over a canonical URL entered while it was asked.
+export const applyBridgeCanonical = (algos, request, canonical) => {
+  const current = request.key && algos?.find(algo => algo?.__key === request.key)
+  if(!canonical || !current || current.target_repo_url !== request.url || (current.bridge_repo?.canonical_url || '') !== (request.canonical || ''))
+    return algos
+  return algos.map(algo => algo === current ? {...algo, bridge_repo: {canonical_url: canonical, canonical_url_source: 'repo'}} : algo)
 }
 
 export const getLatestReleasedBridgeVersion = versions => {

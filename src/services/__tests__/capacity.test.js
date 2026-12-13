@@ -716,3 +716,8 @@ test('requestWithCapacityRetry: a gate refusal before any attempt carries its li
     assert.deepEqual(sent, [])
   }
 })
+
+test('requestWithCapacityRetry: a request dropped because its run was stopped is cancelled, not failed', async () => {
+  const result = await requestWithCapacityRetry(() => Promise.reject(Object.assign(new Error('Stopped'), {cancelled: true})))
+  assert.deepEqual([result.ok, result.reason, result.attempts], [false, 'cancelled', 1])
+})

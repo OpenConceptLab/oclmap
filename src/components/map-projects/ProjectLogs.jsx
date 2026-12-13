@@ -23,8 +23,9 @@ import orderBy from 'lodash/orderBy'
 import startCase from 'lodash/startCase'
 
 import { PRIMARY_COLORS } from '../../common/colors'
-import { toV3URL } from '../../common/utils'
+import { toV3URL, getCurrentUserOrgs } from '../../common/utils'
 import CloseIconButton from '../common/CloseIconButton';
+import { getOwnerDisplayName } from './projectOwner'
 
 
 const ProjectLogs = ({onClose, logs, project}) => {
@@ -111,7 +112,7 @@ const ProjectLogs = ({onClose, logs, project}) => {
                ]}
                values={{
                  created_by: log.user || project.created_by || '',
-                 owner: project.owner ? `${project.owner_type}:${project.owner}` : '',
+                 owner: getOwnerDisplayName(project, getCurrentUserOrgs()),
                }}
              />
     }

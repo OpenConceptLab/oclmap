@@ -14,7 +14,7 @@ import CloseIcon from '@mui/icons-material/Close'
 import EnterIcon from '@mui/icons-material/SubdirectoryArrowLeft'
 import UpIcon from '@mui/icons-material/ArrowUpward'
 import DownIcon from '@mui/icons-material/ArrowDownward'
-import { getV3URL, hasTermBrowser } from '../../common/utils'
+import { getV3URL, hasTermBrowser, signInWait } from '../../common/utils'
 import { OperationsContext } from './LayoutContext'
 import { headerSearchOptions, oclSearchURL } from './headerSearchOptions'
 
@@ -57,7 +57,8 @@ const HeaderSearch = () => {
     if(!options.length)
       return
     const onGlobalKeyDown = event => {
-      if((event.metaKey || event.ctrlKey) && event.key === '/') {
+      // Not over the page that asks for a sign-in (SignInAgainDialog).
+      if((event.metaKey || event.ctrlKey) && event.key === '/' && !signInWait.getState().asking) {
         event.preventDefault()
         setOpen(true)
       }

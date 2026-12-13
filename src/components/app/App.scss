@@ -1,3 +1,6 @@
+a:focus:not(:focus-visible) {
+    outline: none;
+}
 main.content {
     display: inline-block;
     width: 100%;
@@ -29,7 +32,6 @@ div.rounded-input {
 .no-anchor-styles:hover, .no-anchor-styles:focus {
     color: inherit;
     text-decoration: none;
-    outline: none;
 }
 .default-button-styles, .default-button-styles:hover, .default-button-styles:focus {
     text-decoration: none;
@@ -49,7 +51,6 @@ div.split-appear {
 .tab-anchor {
     text-transform: none;
     &:focus, &:hover {
-        outline: none;
         color: inherit;
         text-decoration: none
     }

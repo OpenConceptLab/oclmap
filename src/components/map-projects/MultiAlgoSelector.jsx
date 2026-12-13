@@ -40,7 +40,10 @@ import APIService from '../../services/APIService';
 import { needsSessionToken, getTokenFlag, tokenInputValue, removeSavedToken } from '../../services/tokenScope';
 import { getRequestLimits, getRequestSettings } from './requestLimits'
 import { dropVersion } from '../../common/utils'
+import { LockedFields, useEditLock } from '../common/NoticeLock'
+import { patchSelected, customCheckReply, toSelectedAlgo } from './selectedAlgos'
 import {
+  applyBridgeCanonical,
   getDefaultBridgeRepoVersion,
   getLatestReleasedBridgeVersion,
   isLLMBridgeRepoVersion
@@ -98,13 +101,15 @@ const fetchBridgeVersions = (url) => {
  *     token?: string,
  *   }>
  *
- * - onChange: (nextValue) => void
+ * - onChange: (nextValue) => void, a state setter: a lookup that settles
+ *   after the selector has unmounted passes it an updater (algos => nextValue)
  *
  * Optional:
  * - title?: string
  * - subtitle?: string
  * - allowDuplicateTypes?: boolean (default false)
  * - getAlgoIcon?: (algo) => ReactNode
+ * - disabled?: boolean: the selection and its settings are shown, not changed
  */
 export default function MultiAlgoSelector({
   algos,
@@ -114,8 +119,10 @@ export default function MultiAlgoSelector({
   repo,
   isCoreUser,
   requestLimits=getRequestLimits(null),
+  disabled=false,
 }) {
   const { t } = useTranslation()
+  const lock = useEditLock()
   // Non-core users get at most 10 rows per batch, and early-access users 5
   // concurrent requests, preview users 2 (ocl_online#274, ocl_issues#2849).
   const { setAlert } = React.useContext(OperationsContext)
@@ -131,6 +138,26 @@ export default function MultiAlgoSelector({
   React.useEffect(() => {
     if (normalizedValue.some((v, i) => v !== value[i])) onChange(normalizedValue);
   }, [normalizedValue]);
+
+  // The list as it is now. Replies to pending requests and effects from an
+  // earlier render read it, so they don't overwrite edits made since
+  // (ocl_online#786). Each change sets it straight away, so changes made
+  // before the parent re-renders build on each other.
+  const latestValueRef = React.useRef(normalizedValue)
+  React.useLayoutEffect(() => {
+    latestValueRef.current = normalizedValue
+  }, [normalizedValue])
+  const commitValue = next => {
+    latestValueRef.current = next
+    onChange(next)
+  }
+  const mountedRef = React.useRef(false)
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const algosById = useMemo(() => {
     const m = new Map();
@@ -190,18 +217,20 @@ export default function MultiAlgoSelector({
     onChange: e => updateSelected(sel.__key, { batch_size: clampInt(e.target.value, 1, requestLimits.batchSize) }),
     helperText: getLimitHelperText(requestLimits.batchSize),
     slotProps: {htmlInput: {min: 1, max: requestLimits.batchSize}},
+    disabled,
   })
   const getConcurrentRequestsProps = (sel, algo) => ({
     value: getRequestFieldsSettings(sel, algo).concurrentRequests,
     onChange: e => updateSelected(sel.__key, { concurrent_requests: clampInt(e.target.value, 1, requestLimits.concurrentRequests) }),
     helperText: getLimitHelperText(requestLimits.concurrentRequests),
     slotProps: {htmlInput: {min: 1, max: requestLimits.concurrentRequests}},
+    disabled,
   })
 
   const updateSelected = (key, patch) => {
-    const next = normalizedValue.map(v => (v.__key === key ? { ...v, ...patch } : v));
-    onChange(next);
-    const conflicts = conflictingFields(normalizedValue, key, patch);
+    const current = latestValueRef.current
+    commitValue(patchSelected(current, key, patch));
+    const conflicts = conflictingFields(current, key, patch);
     if(Object.keys(conflicts).length > 0)
       setErrors(prev => ({...prev, [key]: {...prev[key], ...conflicts}}))
   };
@@ -212,23 +241,42 @@ export default function MultiAlgoSelector({
   // even when the repo has a real canonical (e.g. CIEL -> CIELterminology.org).
   // User-typed values are preserved: the sync only runs once per (key, url),
   // so editing the canonical field afterwards is sticky until the source URL
-  // changes.
+  // changes. A locked selector's bridge settings are left as saved, a lookup
+  // that settles under the lock included, and filled in once it can be
+  // changed (OpenConceptLab/ocl_online#424).
+  const disabledRef = React.useRef(disabled)
+  disabledRef.current = disabled
   const syncedBridgeUrlRef = React.useRef(new Map())
   React.useEffect(() => {
+    if(disabled) return
     for (const sel of value || []) {
       if(!sel?.type?.includes('bridge')) continue
       const url = sel.target_repo_url
       if(!url) continue
       if(syncedBridgeUrlRef.current.get(sel.__key) === url) continue
       syncedBridgeUrlRef.current.set(sel.__key, url)
+      // The reply lands on the algorithms as they are then, not as read here.
+      const request = { key: sel.__key, url, canonical: sel.bridge_repo?.canonical_url }
       fetchBridgeCanonical(url).then(canonical => {
-        if(!canonical) return
-        updateSelected(sel.__key, {
-          bridge_repo: { canonical_url: canonical, canonical_url_source: 'repo' }
-        })
+        if(disabledRef.current) {
+          syncedBridgeUrlRef.current.delete(sel.__key)
+          return
+        }
+        // Mounted, on the list as it is now, like every other change here.
+        // Once Configure has closed (and a new selector may have changed the
+        // list), this one's list can be out of date: through the parent's
+        // setter instead.
+        if(!mountedRef.current) {
+          onChange(algos => applyBridgeCanonical(algos, request, canonical))
+          return
+        }
+        const current = latestValueRef.current
+        const next = applyBridgeCanonical(current, request, canonical)
+        if(next !== current)
+          commitValue(next)
       })
     }
-  }, [value])
+  }, [value, disabled])
 
   React.useEffect(() => {
     for (const sel of value || []) {
@@ -239,7 +287,7 @@ export default function MultiAlgoSelector({
       const loadedVersions = bridgeVersionsByUrl[baseUrl]
       if(Array.isArray(loadedVersions)) {
         const selectedVersion = loadedVersions.find(version => version?.id === sel?.target_repo_version)
-        if(!selectedVersion) {
+        if(!selectedVersion && !disabled) {
           const defaultVersion = getDefaultBridgeRepoVersion(loadedVersions)
           if(defaultVersion?.id && defaultVersion.id !== sel?.target_repo_version) {
             const previousVersion = sel?.target_repo_version
@@ -262,11 +310,11 @@ export default function MultiAlgoSelector({
         setBridgeVersionsLoadedByUrl(prev => ({...prev, [baseUrl]: true}))
       })
     }
-  }, [value, bridgeVersionsByUrl])
+  }, [value, bridgeVersionsByUrl, disabled])
 
   const removeSelected = (key) => {
-    const next = (value || []).filter((v) => v.__key !== key);
-    onChange(next);
+    commitValue((latestValueRef.current || []).filter((v) => v.__key !== key));
+    delete customCheckIdRef.current[key];
     setCustomAlgoMeta(prev => omit(prev, [key]));
 
     setExpanded((prev) => {
@@ -284,8 +332,10 @@ export default function MultiAlgoSelector({
     });
   };
 
+  // A lock that lands while the picker is open closes it (its key changes),
+  // and a pick made as it lands adds nothing.
   const addAlgo = (algoId) => {
-    if (!algoId) return;
+    if (!algoId || disabled) return;
     const algo = algosById.get(algoId);
     if (!algo) return;
 
@@ -302,16 +352,9 @@ export default function MultiAlgoSelector({
       id = `${id}-1`
       name = `${name}-1`
     }
-    const defaults = {
-      ...omit(algo, ['getIcon', 'disabled', 'description', 'url']),
-      id: id,
-      name: name,
-      batch_size: getRequestSettings(algo, requestLimits).batchSize,
-      concurrent_requests: getRequestSettings(algo, requestLimits).concurrentRequests,
-      __key: Math.random(100).toString()
-    };
+    const defaults = {...toSelectedAlgo(algo, requestLimits), id, name};
 
-    onChange([...(value || []), defaults]);
+    commitValue([...(latestValueRef.current || []), defaults]);
     setExpanded((prev) => {
       const n = new Map(prev);
       n.set(defaults.__key, algo.type === 'custom' || algo.type?.includes('bridge'));
@@ -339,19 +382,39 @@ export default function MultiAlgoSelector({
     setCustomAlgoMeta(prev => ({...prev, [key]: {...prev[key], ...patch}}));
   };
 
+  // The newest check for each algorithm; replies to older checks are dropped.
+  const customCheckIdRef = React.useRef({})
   const verifyCustomAlgorithm = async (key, tokenOverride) => {
-    const selected = normalizedValue.find(v => v.__key === key);
+    const selected = latestValueRef.current.find(v => v.__key === key);
     if(!selected?.url)
       return;
+    const url = selected.url;
+    const checkId = (customCheckIdRef.current[key] || 0) + 1;
+    customCheckIdRef.current[key] = checkId;
 
     const token = tokenOverride ?? selected?.token;
     setCustomAlgoState(key, {isLoading: true, requestError: '', requestSuccess: '', tokenRequired: false});
 
     const service = APIService.new();
-    const response = await fetchAlgorithmMetadata(selected.url, url => {
-      service.URL = url;
+    const response = await fetchAlgorithmMetadata(url, candidate => {
+      service.URL = candidate;
       return service.get(token || false, {}, undefined, true);
     });
+    const reply = customCheckReply({
+      list: latestValueRef.current,
+      key,
+      sent: {url, token: selected.token},
+      checkId,
+      latestCheckId: customCheckIdRef.current[key],
+    });
+    if(reply === 'ignore')
+      return;
+    // The URL or token changed while the check was pending: the reply is for
+    // an algorithm that is no longer there.
+    if(reply === 'clear') {
+      setCustomAlgoState(key, {isLoading: false});
+      return;
+    }
     const status = response?.response?.status || response?.status;
 
     if([401, 403].includes(status)) {
@@ -385,7 +448,9 @@ export default function MultiAlgoSelector({
       return;
     }
 
-    updateSelected(key, metadataFields(data, selected));
+    // The row as it is now: a canonical URL typed while the check was pending stays.
+    const latest = latestValueRef.current.find(v => v.__key === key);
+    updateSelected(key, metadataFields(data, latest));
     setCustomAlgoState(key, {
       isLoading: false,
       tokenRequired: false,
@@ -468,18 +533,22 @@ export default function MultiAlgoSelector({
                   </Tooltip>
                 </Box>
 
-                <Tooltip title={t('common.remove')}>
+                <Tooltip title={(disabled && lock) || t('common.remove')}>
+                  <span>
                   <IconButton
                     onClick={() => removeSelected(sel.__key)}
                     color='error'
+                    disabled={disabled}
                   >
                     <DeleteOutlineRoundedIcon />
                   </IconButton>
+                  </span>
                 </Tooltip>
               </Box>
 
               <Collapse in={isOpen} timeout="auto" unmountOnExit>
                 <Divider />
+                <LockedFields>
                 <Box sx={{ p: 2 }}>
                   {/* Common config */}
                   <Stack spacing={2}>
@@ -499,6 +568,7 @@ export default function MultiAlgoSelector({
                           <TextField
                             fullWidth
                             required
+                            disabled={disabled}
                             label={t('map_project.api_url')}
                             value={sel.url || ""}
                             onChange={(e) => {
@@ -524,6 +594,7 @@ export default function MultiAlgoSelector({
                           <TextField
                             fullWidth
                             required={Boolean(customMeta.tokenRequired || needsSessionToken(sel))}
+                            disabled={disabled}
                             type='password'
                             label={t('map_project.api_token')}
                             value={sel.token || ""}
@@ -548,7 +619,7 @@ export default function MultiAlgoSelector({
                                 <>
                                   {customMeta.tokenRequired && !sel.token ? 'Authentication is required for this algorithm.' : t('map_project.api_token_saved')}
                                   {needsSessionToken(sel) && (
-                                    <Button size='small' variant='text' sx={{textTransform: 'none', minWidth: 0, padding: '0 4px'}} onClick={() => updateSelected(sel.__key, removeSavedToken(sel))}>
+                                    <Button size='small' variant='text' sx={{textTransform: 'none', minWidth: 0, padding: '0 4px'}} onClick={() => updateSelected(sel.__key, removeSavedToken(sel))} disabled={disabled}>
                                       {t('map_project.remove_saved_token')}
                                     </Button>
                                   )}
@@ -560,6 +631,7 @@ export default function MultiAlgoSelector({
                             <TextField
                               sx={{width: '50%'}}
                               required
+                              disabled={disabled}
                               label={t('common.id')}
                               value={sel.id || ''}
                               onChange={(e) =>
@@ -571,6 +643,7 @@ export default function MultiAlgoSelector({
                             <TextField
                               sx={{width: '50%'}}
                               required
+                              disabled={disabled}
                               label={t('common.name')}
                               value={sel.name || ''}
                               onChange={(e) =>
@@ -584,6 +657,7 @@ export default function MultiAlgoSelector({
                           </Stack>
                           <TextField
                             fullWidth
+                            disabled={disabled}
                             label={t('common.description')}
                             value={sel.description || ''}
                             onChange={(e) =>
@@ -593,6 +667,7 @@ export default function MultiAlgoSelector({
                           <TextField
                             fullWidth
                             required
+                            disabled={disabled}
                             label={t('map_project.algo_canonical_url', 'Canonical URL')}
                             value={sel.canonical_url || ''}
                             onChange={(e) => updateSelected(sel.__key, { canonical_url: e.target.value || '' })}
@@ -665,6 +740,7 @@ export default function MultiAlgoSelector({
                                 <>
                             <TextField
                               fullWidth
+                              disabled={disabled}
                               label={t('map_project.bridge_source_url', 'Bridge Source URL')}
                               value={bridgeSourceUrl}
                               onChange={(e) => updateSelected(sel.__key, { target_repo_url: e.target.value, target_repo_version: '' })}
@@ -673,6 +749,7 @@ export default function MultiAlgoSelector({
                             />
                             <TextField
                               fullWidth
+                              disabled={disabled}
                               label={t('map_project.bridge_canonical_url', 'Bridge Canonical URL')}
                               value={sel.bridge_repo?.canonical_url || ''}
                               onChange={(e) => updateSelected(sel.__key, {
@@ -687,6 +764,7 @@ export default function MultiAlgoSelector({
                             />
                             <RepoVersionSearchAutocomplete
                               versions={bridgeVersions}
+                              disabled={disabled}
                               label={t('common.version')}
                               size='small'
                               value={selectedBridgeVersion}
@@ -733,7 +811,7 @@ export default function MultiAlgoSelector({
                           onChange={(e) => updateSelected(sel.__key, { id: e.target.value || '' })}
                           error={Boolean(errors[sel.__key]?.id)}
                           helperText={errors[sel.__key]?.id ? t('map_project.algo_conflicting_id') : ''}
-                          disabled={algo.provider === 'ocl'}
+                          disabled={disabled || algo.provider === 'ocl'}
                         />
                         <TextField
                           label={t('map_project.batch_size')}
@@ -751,6 +829,7 @@ export default function MultiAlgoSelector({
                     )}
                   </Stack>
                 </Box>
+                </LockedFields>
               </Collapse>
             </Paper>
           );
@@ -763,7 +842,7 @@ export default function MultiAlgoSelector({
             borderRadius: 2,
             p: 1.25,
             borderStyle: "dashed",
-            opacity: canAddMore ? 1 : 0.6,
+            opacity: canAddMore && !disabled ? 1 : 0.6,
           }}
         >
           <Stack direction="row" spacing={1} sx={{alignItems: 'center'}}>
@@ -771,7 +850,8 @@ export default function MultiAlgoSelector({
               <AddRoundedIcon />
             </Box>
 
-            <FormControl fullWidth size="small" disabled={!canAddMore}>
+            <FormControl key={disabled ? 'locked' : 'open'} fullWidth size="small" disabled={disabled || !canAddMore}>
+              <LockedFields>
               <Select
                 displayEmpty
                 value=""
@@ -810,6 +890,7 @@ export default function MultiAlgoSelector({
                   })
                 }
               </Select>
+              </LockedFields>
             </FormControl>
           </Stack>
         </Paper>
