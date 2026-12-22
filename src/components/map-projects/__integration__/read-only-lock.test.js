@@ -3,7 +3,9 @@
  * the notices route's lookup, autosave and saves, as MapProject wires them:
  * useNoticeLookup asks again when the user comes back to a project that shows
  * a strip or is read-only, an empty answer ends the lock and queues the edits
- * kept back, and a save's success ends only a lock it was sent under.
+ * kept back, and a save's success ends only a lock it was sent under. A
+ * project opened here is held (locked, nothing autosaves) until the lookup's
+ * first answer settles (OpenConceptLab/ocl_online#992).
  *
  * The harness mounts the real hook and the real lock, scheduler, edit tracker
  * and sendAfter; only the requests are the test's. It mirrors MapProject's
@@ -24,6 +26,8 @@ const PROJECT = '/users/someone/map-projects/1/'
 const LOCKED = {notices: [{title: 'Example read-only notice', kind: 'read_only', locks: ['edit']}]}
 const EMPTY = {notices: []}
 const REFUSED = {response: {status: 403, data: {error_code: READ_ONLY_ERROR_CODE, detail: 'Example refusal'}}}
+// an API without the notices route
+const NO_ROUTE = {response: {status: 404, data: {detail: 'Not found.'}}}
 
 // Requests the test answers, in any order
 const makeRequests = () => {
@@ -43,7 +47,8 @@ const makeRequests = () => {
 
 const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 5)))
 
-const mountProject = () => {
+// opened: a saved project opened here, held until the lookup settles
+const mountProject = ({opened = false} = {}) => {
   const requests = makeRequests()
   const asked = []
   const shown = {}
@@ -52,30 +57,35 @@ const mountProject = () => {
   const Project = () => {
     const [isReadOnly, setIsReadOnly] = React.useState(false)
     const [strip, setStrip] = React.useState(null)
+    const [checking, setChecking] = React.useState(false)
     const inFlightSaveRef = React.useRef(null)
     const askAgainRef = React.useRef(() => {})
     const ref = React.useRef(null)
     if(!ref.current) {
       const tracker = createEditTracker()
       const lock = createReadOnlyLock({
-        onChange: ({readOnly, strip}) => {
+        onChange: ({readOnly, strip, checking}) => {
           setIsReadOnly(readOnly)
           setStrip(strip)
+          setChecking(checking)
         },
         onLock: () => scheduler.cancel(),
         onUnlock: () => tracker.hasUnsaved() && scheduler.schedule('read_only_ended'),
         onRefused: () => askAgainRef.current(),
+        onAccessKnown: () => tracker.hasUnsaved() && scheduler.schedule('access_checked'),
       })
+      if(opened)
+        lock.awaitAccess()
       const scheduler = createAutosaveScheduler({
         getProjectId: () => 1,
         isSaving: () => Boolean(inFlightSaveRef.current),
-        isPaused: () => lock.isReadOnly(),
+        isPaused: () => lock.isHeld(),
         onFire: reasons => save({source: 'auto', reasons}),
         delay: 1,
       })
       // MapProject's onSave: the lock a save was sent under is taken as it's sent
       const save = ({source = 'manual', reasons} = {}) => {
-        if(source === 'auto' && lock.isReadOnly())
+        if(source === 'auto' && lock.isHeld())
           return
         if(source !== 'auto')
           scheduler.cancel()
@@ -96,7 +106,7 @@ const mountProject = () => {
       ref.current = {
         lock,
         save,
-        // MapProject's scheduleAutoSave
+        // MapProject's scheduleAutoSave: an edit, or a row's recommendation landing
         edit: () => {
           tracker.edited()
           if(!lock.isReadOnly())
@@ -117,6 +127,7 @@ const mountProject = () => {
     Object.assign(handles, ref.current)
     shown.readOnly = isReadOnly
     shown.strip = strip
+    shown.checking = checking
     return React.createElement('div', {'data-testid': 'project'}, strip?.notice?.title || '')
   }
 
@@ -124,7 +135,7 @@ const mountProject = () => {
   const answer = async (kind, outcome) => {
     const request = requests.take(kind)
     await act(async () => {
-      if(outcome === REFUSED)
+      if(outcome === REFUSED || outcome === NO_ROUTE)
         request.reject(outcome)
       else
         request.resolve({data: outcome})
@@ -273,4 +284,44 @@ test('a recheck that still locks, answered after a save sent under the earlier l
   await project.answer('notices', LOCKED)
   await project.answer('save', {id: 1})
   assert.equal(project.shown.readOnly, true)
+})
+
+test('an opened project is held while the lookup waits: an edit then autosaves only once access is known', async () => {
+  const project = mountProject({opened: true})
+  assert.equal(project.shown.checking, true)
+  // a row's recommendation lands while the notices answer is delayed: nothing autosaves
+  await act(async () => project.handles.edit())
+  await settle()
+  await settle()
+  assert.equal(project.requests.count('save'), 0)
+  assert.equal(project.handles.hasUnsaved(), true)
+
+  await project.answer('notices', EMPTY)
+  assert.equal(project.shown.checking, false)
+  assert.equal(project.shown.readOnly, false)
+  assert.deepEqual(project.requests.take('save').what.reasons, ['access_checked'])
+})
+
+test('an opened project whose delayed answer locks it stays held: nothing autosaves', async () => {
+  const project = mountProject({opened: true})
+  await act(async () => project.handles.edit())
+  await settle()
+  await project.answer('notices', LOCKED)
+  assert.equal(project.shown.checking, false)
+  assert.equal(project.shown.readOnly, true)
+  assert.equal(project.shown.strip.notice.title, 'Example read-only notice')
+  await settle()
+  assert.equal(project.requests.count('save'), 0)
+  assert.equal(project.handles.hasUnsaved(), true)
+})
+
+test('an opened project on an API without the notices route is released when the lookup fails', async () => {
+  const project = mountProject({opened: true})
+  await act(async () => project.handles.edit())
+  await settle()
+  assert.equal(project.requests.count('save'), 0)
+  await project.answer('notices', NO_ROUTE)
+  assert.equal(project.shown.checking, false)
+  assert.equal(project.shown.readOnly, false)
+  assert.deepEqual(project.requests.take('save').what.reasons, ['access_checked'])
 })
