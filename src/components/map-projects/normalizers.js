@@ -294,6 +294,14 @@ const newConceptRow = (conceptKey, result, trustServerRerank = false) => ({
     : undefined
 })
 
+// OCL's $match still answers when its reranker is unavailable. Then
+// search_rerank_score is null, and search_normalized_score is only relative to
+// the row's best hit, which gets 100. A row without a name is never reranked
+// and keeps that score, and a custom algorithm's score is its own.
+const isRerankSkipped = (result, algorithmConfig, inputRow) =>
+  algorithmConfig?.provider === 'ocl' && Boolean(inputRow?.name) &&
+  typeof result?.search_meta?.search_rerank_score !== 'number'
+
 const isBridgeResult = (identityConfig) =>
   identityConfig?.reference_source === 'bridge_repo' && Boolean(identityConfig.cascade_target)
 
@@ -429,7 +437,7 @@ export const normalizeAlgorithmInvocation = (rawPayload, ctx = {}) => {
       algorithmConfig,
       algorithmResponseId: algorithmResponse.id,
       projectContext,
-      trustServerRerank
+      trustServerRerank: trustServerRerank && !isRerankSkipped(result, algorithmConfig, rawPayload.row)
     })
     allCandidates.push(...candidates)
     concept_definitions.forEach(cd => {

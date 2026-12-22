@@ -4682,7 +4682,7 @@ const MapProject = () => {
           // rowMatchState with append=true so existing candidates from
           // previous pages stay put.
           const appendedResults = get(data, '0.results') || []
-          const appendPayload = {row: __row, results: appendedResults}
+          const appendPayload = {row: get(data, '0.row') || __row, results: appendedResults}
           mergeIntoRowMatchState(__row.__index, normalizeAlgorithmInvocation(appendPayload, {
             algorithmId: algoId,
             algorithmConfig: algoDef,
@@ -4709,12 +4709,12 @@ const MapProject = () => {
           const currentAlgo = algoId ? getAlgoDef(algoId) : null
           // Single-algo native path: $match's reranker:true returns scores
           // inline, so mergeIntoRowMatchState already wrote rerank_score on
-          // the ConceptRows. Mark rerank done. Other paths: scheduleRerank
-          // picks up pending ConceptRows via the debounced trigger.
+          // the ConceptRows. Mark rerank done.
           if(!isMultiAlgo && (currentAlgo?.provider === 'ocl' && !['ocl-bridge', 'ocl-ciel-bridge', 'ocl-scispacy'].includes(currentAlgo.type)))
             markAlgo(__row.__index, 'rerank', 1)
-          else
-            scheduleRerank(__row.__index)
+          // Every path: picks up ConceptRows still without a score, $match's
+          // too when it couldn't rerank. A no-op when all have one.
+          scheduleRerank(__row.__index)
         }
           if(scrollToBottom) {
             setTimeout(() => {
