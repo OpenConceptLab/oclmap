@@ -439,6 +439,11 @@ const MapProject = () => {
   const readOnlyRef = React.useRef(false)
   const [isReadOnly, setIsReadOnly] = React.useState(false)
   const [projectNotice, setProjectNotice] = React.useState(null)
+  // The URL of the project opened here while the notices route hasn't had its
+  // say on it yet: nobody knows whether it's read-only, so its controls stay
+  // locked (OpenConceptLab/ocl_online#992). Null once the route answers or
+  // fails, and for a project created here.
+  const [accessUnknownURL, setAccessUnknownURL] = React.useState(null)
   // Renews a lookup of the notices route in flight (useResourceNotice): after a refusal
   const renewNoticeRef = React.useRef(() => {})
   const readOnlyLockRef = React.useRef(null)
@@ -1190,6 +1195,7 @@ const MapProject = () => {
       setUseLexicalVariants(Boolean(response.data?.use_lexical_variants))
       const rawAnalysis = response.data?.analysis || {}
       setAnalysis(Object.fromEntries(Object.entries(rawAnalysis).map(([k, v]) => [k, Array.isArray(v) ? v : [v]])))
+      setAccessUnknownURL(response.data?.url || null)
       setProject(response.data)
       setConfigure(false)
     })
@@ -2146,6 +2152,8 @@ const MapProject = () => {
   renewNoticeRef.current = renewNotice
   React.useEffect(() => {
     readOnlyLockRef.current.applyAnswer(resourceNotice)
+    if(resourceNotice.settled)
+      setAccessUnknownURL(null)
   }, [resourceNotice])
 
   // The strips' height, taken off the table's so the page doesn't scroll.
@@ -6776,9 +6784,13 @@ const MapProject = () => {
   }
 
   // A read-only project locks every control that writes it, with its notice's
-  // reason (OpenConceptLab/ocl_online#424). Viewing, filters, export and
-  // delete stay open.
-  const editLock = isReadOnly ? (projectNotice?.notice?.tooltip || t('limit_notice.read_only')) : null
+  // reason (OpenConceptLab/ocl_online#424), and so does one opened before the
+  // notices route has had its say on it (ocl_online#992). Viewing, filters,
+  // export and delete stay open.
+  const isAccessUnknown = Boolean(accessUnknownURL) && accessUnknownURL === project?.url
+  const editLock = isReadOnly ?
+    (projectNotice?.notice?.tooltip || t('limit_notice.read_only')) :
+    (isAccessUnknown ? t('limit_notice.checking_access') : null)
 
   return permissionDenied ? <Error403/> : newProjectBlockReason ? <Redirect to={{pathname: '/', state: {newProjectBlock: newProjectBlockReason}}} /> : (
     <EditLockContext.Provider value={editLock}>

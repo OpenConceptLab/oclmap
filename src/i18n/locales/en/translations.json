@@ -605,6 +605,7 @@
   "unknown_error": "Unknown error",
   "limit_notice": {
     "fallback_title": "Request not completed",
+    "checking_access": "Checking whether this project can be edited…",
     "read_only": "Read-only",
     "restricted": "Restricted",
     "still_works": "Still works"
