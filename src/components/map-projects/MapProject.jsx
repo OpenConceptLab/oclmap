@@ -5016,13 +5016,6 @@ const MapProject = () => {
         // Another rerank for the row may have started meanwhile: join it.
         if(inFlightRerankRef.current.has(index))
           return rerank(index, isBulk, isRunTraffic)
-        // The settling lookups fired scheduleRerank via settle()/writeConceptCachePatch,
-        // setting a 300ms debounce timer. Clear it — we're already inside rerank() and
-        // about to run, so that timer would only queue a redundant rerankRerunNeeded.
-        if(rerankDebounceRef.current[index]) {
-          clearTimeout(rerankDebounceRef.current[index])
-          delete rerankDebounceRef.current[index]
-        }
       }
     }
     const rerankRows = buildRerankRowsForRow(index)
@@ -5049,6 +5042,12 @@ const MapProject = () => {
     if(isRunTraffic && isRunThrottled('rerank')) {
       markRowsThrottled([index], 'rerank', {algo: 'reranker'})
       return null
+    }
+    // A debounced rerank still waiting is for the candidates this one is about
+    // to send. Firing later, it would only send them again.
+    if(rerankDebounceRef.current[index]) {
+      clearTimeout(rerankDebounceRef.current[index])
+      delete rerankDebounceRef.current[index]
     }
     let settleInFlight
     const ownInFlight = new Promise(resolve => { settleInFlight = resolve })

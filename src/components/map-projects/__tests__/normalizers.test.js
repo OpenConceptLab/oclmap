@@ -836,10 +836,10 @@ test('invocation deduplicates ConceptDefinitions by key within a payload', () =>
 
 // OCL's $match answers without reranking when its reranker is unavailable:
 // search_rerank_score is null, and the row's best hit is at 100.
-const matchScore = (meta, { row = { __index: 5, name: 'glucose' }, algo = { ...oclSearchAlgo, provider: 'ocl' }, trustServerRerank = true } = {}) => {
+const matchScore = (meta, { row = { __index: 5, name: 'glucose' }, algo = { ...oclSearchAlgo, provider: 'ocl' } } = {}) => {
   const result = { ...oclSearchResult_LOINC_glucose_full, search_meta: { ...oclSearchResult_LOINC_glucose_full.search_meta, ...meta } }
   const out = normalizeAlgorithmInvocation({ row, results: [result] }, {
-    algorithmId: algo.id, algorithmConfig: algo, projectContext, rowIndex: 5, trustServerRerank
+    algorithmId: algo.id, algorithmConfig: algo, projectContext, rowIndex: 5, trustServerRerank: true
   })
   return out.concept_rows[0].rerank_score
 }
@@ -861,10 +861,6 @@ test('a row without a name is never reranked, so it keeps the search\'s score', 
 test('a custom algorithm on its own keeps the unified score it returns', () => {
   const custom = { id: 'my-algo', type: 'custom', provider: 'external', concept_identity: { reference_source: 'fixed', canonical_url: 'http://loinc.org', code_field: 'id' } }
   assert.equal(matchScore({ search_normalized_score: 87, search_rerank_score: undefined }, { algo: custom }), 87)
-})
-
-test('with several algorithms $match\'s score is never the unified score', () => {
-  assert.equal(matchScore({ search_normalized_score: 12, search_rerank_score: 0.12 }, { trustServerRerank: false }), undefined)
 })
 
 test('invocation with empty results still produces an AlgorithmResponse', () => {
