@@ -115,7 +115,7 @@ import PreviewLimitDialog from './PreviewLimitDialog'
 import QuotaDialog from '../common/QuotaDialog'
 import { getQuotaError } from '../common/quotaErrors'
 import LimitNotice from '../common/LimitNotice.jsx'
-import { EditLockContext, LockMark, LockTooltip } from '../common/NoticeLock'
+import { EditLockContext, LockedIcon, LockMark, LockTooltip } from '../common/NoticeLock'
 import useResourceNotice from '../common/useResourceNotice'
 import { createReadOnlyLock } from './readOnlyLock'
 import { fitsStrip, forRows, toLimitRefusal } from '../common/limitNotice.js'
@@ -439,24 +439,26 @@ const MapProject = () => {
   const readOnlyRef = React.useRef(false)
   const [isReadOnly, setIsReadOnly] = React.useState(false)
   const [projectNotice, setProjectNotice] = React.useState(null)
-  // The URL of the project opened here while the notices route hasn't had its
-  // say on it yet: nobody knows whether it's read-only, so its controls stay
-  // locked (OpenConceptLab/ocl_online#992). Null once the route answers or
-  // fails, and for a project created here.
-  const [accessUnknownURL, setAccessUnknownURL] = React.useState(null)
+  // Set while a project opened here waits for the notices route's first say
+  // on it: nobody knows whether it's read-only, so its controls stay locked
+  // and nothing autosaves (OpenConceptLab/ocl_online#992). Never for a
+  // project created here.
+  const [isCheckingAccess, setIsCheckingAccess] = React.useState(false)
   // Renews a lookup of the notices route in flight (useResourceNotice): after a refusal
   const renewNoticeRef = React.useRef(() => {})
   const readOnlyLockRef = React.useRef(null)
   if(!readOnlyLockRef.current)
     readOnlyLockRef.current = createReadOnlyLock({
-      onChange: ({readOnly, strip}) => {
+      onChange: ({readOnly, strip, checking}) => {
         readOnlyRef.current = readOnly
         setIsReadOnly(readOnly)
         setProjectNotice(strip)
+        setIsCheckingAccess(checking)
       },
       onLock: () => autosaveSchedulerRef.current.cancel(),
       onUnlock: () => requeueUnsavedEdits(),
       onRefused: () => renewNoticeRef.current(),
+      onAccessKnown: () => requeueUnsavedEdits('access_checked'),
     })
   // The edits no save has kept yet, which leaving a read-only project loses.
   const editTrackerRef = React.useRef(null)
@@ -466,7 +468,7 @@ const MapProject = () => {
     autosaveSchedulerRef.current = createAutosaveScheduler({
       getProjectId: () => projectIdRef.current,
       isSaving: () => Boolean(inFlightSaveRef.current),
-      isPaused: () => readOnlyRef.current,
+      isPaused: () => readOnlyLockRef.current.isHeld(),
       onFire: reasons => onSaveRef.current({source: 'auto', closeConfigure: false, reasons})
     })
   const [filterModel, setFilterModel] = React.useState({ items: [] });
@@ -1195,7 +1197,8 @@ const MapProject = () => {
       setUseLexicalVariants(Boolean(response.data?.use_lexical_variants))
       const rawAnalysis = response.data?.analysis || {}
       setAnalysis(Object.fromEntries(Object.entries(rawAnalysis).map(([k, v]) => [k, Array.isArray(v) ? v : [v]])))
-      setAccessUnknownURL(response.data?.url || null)
+      if(response.data?.url)
+        readOnlyLockRef.current.awaitAccess()
       setProject(response.data)
       setConfigure(false)
     })
@@ -1360,10 +1363,13 @@ const MapProject = () => {
                     </span>
                   </Tooltip> :
                 (aiMeta?.status === -2 || isAISkipped) ?
-                  <Tooltip title={t(isAISkipped ? 'map_project.ai_recommendation_skipped_retry' : 'map_project.ai_recommendation_failed_retry')}>
-                    <IconButton size='small' sx={{padding: '4px', margin: '3px -4px 0'}} onClick={e => { e.stopPropagation(); fetchRecommendation(params.row) }}>
-                      <AssistantIcon color={isAISkipped ? 'secondary' : 'error'} fontSize='small' />
-                    </IconButton>
+                  // A locked project's retry isn't run (OpenConceptLab/ocl_online#992)
+                  <Tooltip title={editLock || t(isAISkipped ? 'map_project.ai_recommendation_skipped_retry' : 'map_project.ai_recommendation_failed_retry')}>
+                    <span style={{display: 'inline-flex'}}>
+                      <IconButton size='small' disabled={Boolean(editLock)} sx={{padding: '4px', margin: '3px -4px 0'}} onClick={e => { e.stopPropagation(); fetchRecommendation(params.row) }}>
+                        {editLock ? <LockedIcon icon={<AssistantIcon color='disabled' fontSize='small' />} /> : <AssistantIcon color={isAISkipped ? 'secondary' : 'error'} fontSize='small' />}
+                      </IconButton>
+                    </span>
                   </Tooltip> :
                 aiMeta?.latestAnalysis ?
                   <Tooltip title={getAIIndicatorTooltip(aiMeta, t)}>
@@ -1865,7 +1871,7 @@ const MapProject = () => {
 
   const onSave = (options = {}) => {
     const isAutoSave = options.source === 'auto'
-    if(isAutoSave && (!project?.id || readOnlyRef.current))
+    if(isAutoSave && (!project?.id || readOnlyLockRef.current.isHeld()))
       return
     // Only a missing version refuses an autosave, and a saved project keeps its
     // work whatever else its settings lack. A refusal names all that's missing.
@@ -2123,14 +2129,14 @@ const MapProject = () => {
       autosaveSchedulerRef.current.schedule(reason)
   }
 
-  // Edits kept back while it was read-only are queued for autosave once it
-  // isn't, while the page is open: a save that lands after the user left
-  // mustn't send the edits they chose to discard. A prompt to discard them,
-  // open as it ends, closes: leaving now saves them.
-  const requeueUnsavedEdits = () => {
+  // Edits kept back while it was read-only, or while its access was checked,
+  // are queued for autosave once it isn't, while the page is open: a save that
+  // lands after the user left mustn't send the edits they chose to discard. A
+  // prompt to discard them, open as it ends, closes: leaving now saves them.
+  const requeueUnsavedEdits = (reason = 'read_only_ended') => {
     setLeaveTarget(prev => prev?.readOnlyEdits ? null : prev)
     if(isMountedRef.current && editTrackerRef.current.hasUnsaved())
-      autosaveSchedulerRef.current.schedule('read_only_ended')
+      autosaveSchedulerRef.current.schedule(reason)
   }
 
   // Opens the dialog for a refusal (a 403 body): its notice when it sends one,
@@ -2152,8 +2158,6 @@ const MapProject = () => {
   renewNoticeRef.current = renewNotice
   React.useEffect(() => {
     readOnlyLockRef.current.applyAnswer(resourceNotice)
-    if(resourceNotice.settled)
-      setAccessUnknownURL(null)
   }, [resourceNotice])
 
   // The strips' height, taken off the table's so the page doesn't scroll.
@@ -6021,6 +6025,14 @@ const MapProject = () => {
   const isConfigureInSplitView = configure && file?.name
   // until a file is uploaded the form sits in the header panel instead of the side panel
   const isConfigFormInline = configure && !file?.name
+  // A read-only project locks every control that writes it, with its notice's
+  // reason (OpenConceptLab/ocl_online#424), and so does one opened before the
+  // notices route has had its say on it (ocl_online#992). Viewing, filters,
+  // export and delete stay open.
+  const editLock = isReadOnly ?
+    (projectNotice?.notice?.tooltip || t('limit_notice.read_only')) :
+    (isCheckingAccess ? t('limit_notice.checking_access') : null)
+
   const columnsForTable = getColumnsForTable()
   // A copy: the code below changes it, and mapSelected holds the mapped target.
   let targetConcept = mapSelected[rowIndex] ? {...getConcept(mapSelected[rowIndex], true)} : false
@@ -6782,15 +6794,6 @@ const MapProject = () => {
       minFactor += 52
     return minFactor
   }
-
-  // A read-only project locks every control that writes it, with its notice's
-  // reason (OpenConceptLab/ocl_online#424), and so does one opened before the
-  // notices route has had its say on it (ocl_online#992). Viewing, filters,
-  // export and delete stay open.
-  const isAccessUnknown = Boolean(accessUnknownURL) && accessUnknownURL === project?.url
-  const editLock = isReadOnly ?
-    (projectNotice?.notice?.tooltip || t('limit_notice.read_only')) :
-    (isAccessUnknown ? t('limit_notice.checking_access') : null)
 
   return permissionDenied ? <Error403/> : newProjectBlockReason ? <Redirect to={{pathname: '/', state: {newProjectBlock: newProjectBlockReason}}} /> : (
     <EditLockContext.Provider value={editLock}>

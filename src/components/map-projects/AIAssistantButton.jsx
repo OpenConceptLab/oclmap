@@ -21,6 +21,8 @@ import filter from 'lodash/filter'
 import orderBy from 'lodash/orderBy'
 
 import AIAssistantSelectorPanel from './AIAssistantSelectorPanel'
+import { getAIAssistantButtonState } from './aiAssistantButtonState'
+import { LockMark, LockTooltip, useEditLock } from '../common/NoticeLock'
 
 const Model = ({ model, selected, onClick }) => {
   return (
@@ -64,6 +66,11 @@ const AIAssistantButton = ({
   ...rest
 }) => {
   const { t } = useTranslation()
+  // A locked project runs no new analysis; one already there stays viewable
+  // (OpenConceptLab/ocl_online#992).
+  const lock = useEditLock()
+  const inPanel = Boolean(canSelectModel && promptTemplates?.length)
+  const { offerExistingAnalysis, canRun, isDisabled, isLocked } = getAIAssistantButtonState({lock, disabled, isInProgress, hasExistingAnalysis, isAnalysisOpen, inPanel})
   const [open, setOpen] = React.useState(false);
   const anchorRef = React.useRef(null);
   const [model, setModel] = React.useState(selected || find(models, {is_default: true})?.id || '')
@@ -107,7 +114,8 @@ const AIAssistantButton = ({
     event.preventDefault()
     event.stopPropagation()
     setOpen(false)
-    onClick(event, model)
+    if(canRun)
+      onClick(event, model)
   }
 
   const handleViewExistingAnalysis = event => {
@@ -119,24 +127,26 @@ const AIAssistantButton = ({
 
   const recommendedOptions = filter(models, {is_recommended: true})
   const otherOptions = filter(models, {is_recommended: false})
-  const offerExistingAnalysis = hasExistingAnalysis && !isAnalysisOpen
+  const icon = isLocked ? <LockMark /> : <AssistantIcon fontSize='inherit' sx={{marginTop: '-1px'}} />
 
-  if (canSelectModel && promptTemplates?.length) {
+  if (inPanel) {
     return (
       <React.Fragment>
-        <Button
-          size='small'
-          variant='outlined'
-          ref={anchorRef}
-          color='primary'
-          onClick={handleToggle}
-          startIcon={<AssistantIcon fontSize='inherit' sx={{marginTop: '-1px'}} />}
-          disabled={disabled}
-          {...rest}
-          sx={{textTransform: 'none', whiteSpace: 'nowrap', paddingTop: '5px', ...rest.sx}}
-        >
-          {t('map_project.ai_assistant')}
-        </Button>
+        <LockTooltip title={isLocked ? lock : null}>
+          <Button
+            size='small'
+            variant='outlined'
+            ref={anchorRef}
+            color='primary'
+            onClick={handleToggle}
+            startIcon={icon}
+            disabled={isDisabled}
+            {...rest}
+            sx={{textTransform: 'none', whiteSpace: 'nowrap', paddingTop: '5px', ...rest.sx}}
+          >
+            {t('map_project.ai_assistant')}
+          </Button>
+        </LockTooltip>
         <Popper
           sx={{
             zIndex: 3,
@@ -170,7 +180,7 @@ const AIAssistantButton = ({
                       }}
                       onSubmit={handleSubmit}
                       showSubmit
-                      disabled={isInProgress}
+                      disabled={isInProgress || !canRun}
                       secondaryActionLabel={offerExistingAnalysis ? t('map_project.view_existing_analysis') : undefined}
                       onSecondaryAction={offerExistingAnalysis ? handleViewExistingAnalysis : undefined}
                       sx={{border: 'none', padding: 0, minWidth: '360px'}}
@@ -187,20 +197,21 @@ const AIAssistantButton = ({
 
   return (
     <React.Fragment>
+      <LockTooltip title={isLocked ? lock : null}>
       <ButtonGroup
         size='small'
         variant="outlined"
         ref={anchorRef}
         aria-label="Button group AI models"
         color='primary'
-        disabled={disabled || isInProgress}
+        disabled={isDisabled}
         {...rest}
       >
         <Button
           size='small'
           sx={{textTransform: 'none', whiteSpace: 'nowrap', paddingTop: '5px'}}
-          onClick={offerExistingAnalysis ? handleToggle : (event => onClick(event, model))}
-          startIcon={<AssistantIcon fontSize='inherit' sx={{marginTop: '-1px'}} />}
+          onClick={offerExistingAnalysis ? handleToggle : (event => canRun && onClick(event, model))}
+          startIcon={icon}
         >
           {t('map_project.ai_assistant')}
         </Button>
@@ -221,6 +232,7 @@ const AIAssistantButton = ({
             </Button>
         }
       </ButtonGroup>
+      </LockTooltip>
       <Popper
         sx={{
           zIndex: 3,
@@ -248,7 +260,7 @@ const AIAssistantButton = ({
                         <MenuItem onClick={handleViewExistingAnalysis}>
                           {t('map_project.view_existing_analysis')}
                         </MenuItem>
-                        <MenuItem onClick={handleSubmit}>
+                        <MenuItem onClick={handleSubmit} disabled={!canRun}>
                           {t('map_project.run_new_analysis')}
                         </MenuItem>
                       </>
