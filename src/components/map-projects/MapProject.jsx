@@ -5037,17 +5037,17 @@ const MapProject = () => {
         proposeMapping()
       return null
     }
+    // A debounced rerank still waiting is for the same candidates. Firing
+    // later, it would only send them again.
+    if(rerankDebounceRef.current[index]) {
+      clearTimeout(rerankDebounceRef.current[index])
+      delete rerankDebounceRef.current[index]
+    }
     // A rerank in this run already stayed refused for the whole cap: don't
     // ask again, the row's rerank is throttled ("not run, retry").
     if(isRunTraffic && isRunThrottled('rerank')) {
       markRowsThrottled([index], 'rerank', {algo: 'reranker'})
       return null
-    }
-    // A debounced rerank still waiting is for the candidates this one is about
-    // to send. Firing later, it would only send them again.
-    if(rerankDebounceRef.current[index]) {
-      clearTimeout(rerankDebounceRef.current[index])
-      delete rerankDebounceRef.current[index]
     }
     let settleInFlight
     const ownInFlight = new Promise(resolve => { settleInFlight = resolve })
