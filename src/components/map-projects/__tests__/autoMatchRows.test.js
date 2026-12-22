@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import babel from '@babel/core'
 
 import {
   getPreviewEligibleRowIndexes, getRowsToProcess, spendsMatchQuota, takeRunRows, clearRunRowStatuses, shouldStopAIStep, createAILimit, getCancelledAIStage,
   getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, RERANK_LOOKUP_WAIT_MS, AI_LOOKUP_WAIT_MS, isScispacyWarmingUp, RERANK_MAX_IN_FLIGHT,
-  countAIOnlyRows, getAutoMatchBlocker, getAutoMatchAIDefault, getAutoMatchAIOnOpen, canRunAlgorithm, getAPITokenNeededAlgos, getBridgeToLoad
+  countAIOnlyRows, getAutoMatchBlocker, getAutoMatchAIDefault, getAutoMatchAIOnOpen, canRunAlgorithm, getAPITokenNeededAlgos, getBridgeToLoad, hasUnsentRerankRows
 } from '../autoMatchRows.js'
 import { createLimiter } from '../../../services/capacity.js'
 
@@ -611,4 +613,31 @@ test('getCancelledAIStage: a cancelled request leaves a skipped row skipped, els
   assert.equal(getCancelledAIStage({ owned: false }), null)
   assert.equal(getCancelledAIStage({ analysed: true }), 1)
   assert.equal(getCancelledAIStage(), -1)
+})
+
+test('hasUnsentRerankRows: only candidates that arrived since the last $rerank ask for another', () => {
+  const [a, b] = [{ concept_key: 'a' }, { concept_key: 'b' }]
+  // it failed, and nothing arrived meanwhile
+  assert.equal(hasUnsentRerankRows([a, b], [a, b]), false)
+  // it scored what it sent
+  assert.equal(hasUnsentRerankRows([], [a, b]), false)
+  assert.equal(hasUnsentRerankRows([a, b], [a]), true)
+  // it never went out
+  assert.equal(hasUnsentRerankRows([a], []), true)
+})
+
+// MapProject can't be mounted here (these tests run without a JSX transform),
+// so this reads its source.
+test('a row matched by hand always asks for a rerank, which scores what $match left unscored', () => {
+  const source = readFileSync(new URL('../MapProject.jsx', import.meta.url), 'utf8')
+  const ast = babel.parseSync(source, {babelrc: false, configFile: false, parserOpts: {plugins: ['jsx']}})
+  const code = node => source.slice(node.start, node.end)
+  const next = []
+  babel.traverse(ast, {
+    IfStatement(path) {
+      if(code(path.node.consequent) === "markAlgo(__row.__index, 'rerank', 1)")
+        next.push([path.node.alternate, code(path.getNextSibling().node)])
+    }
+  })
+  assert.deepEqual(next, [[null, 'scheduleRerank(__row.__index)']])
 })

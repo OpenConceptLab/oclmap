@@ -300,6 +300,14 @@ export const AI_LOOKUP_WAIT_MS = 15000
 // up an API worker for seconds, and a finished 10-row batch used to fire ten.
 export const RERANK_MAX_IN_FLIGHT = 2
 
+// Whether a row has candidates to rerank that its last $rerank didn't send. A
+// rerank asked for while that one was in flight is for these; the ones it sent
+// aren't sent again when it fails.
+export const hasUnsentRerankRows = (rows, sentRows) => {
+  const sentKeys = new Set(sentRows.map(row => row.concept_key))
+  return rows.some(row => !sentKeys.has(row.concept_key))
+}
+
 // How long rerank waits for a row's lookups before going ahead without them
 // (ocl_online#283). A guard against a lookup that never settles, longer than
 // the AI step's wait: a rerank that goes ahead early drops the concepts still

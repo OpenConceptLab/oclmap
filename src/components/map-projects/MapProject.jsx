@@ -90,7 +90,7 @@ import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
 import DataGridControls from './DataGridControls'
-import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, getBridgeToLoad, spendsMatchQuota, shouldStopAIStep, createAILimit, getCancelledAIStage, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
+import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, getBridgeToLoad, spendsMatchQuota, shouldStopAIStep, createAILimit, getCancelledAIStage, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, hasUnsentRerankRows, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
 import { aiOnByDefault, getMaxRunRows, getMapperSettings, getProjectUser } from '@openconceptlab/oclmap-extensions'
 import { createAutosaveScheduler, createLatestSender, hasSaveInFlight, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
 import { blockLeaving, continueLeaving, createEditTracker, createRunClosers, getRunLeaveMessageKey, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
@@ -5057,6 +5057,7 @@ const MapProject = () => {
     const service = APIService.concepts().appendToUrl('$rerank/')
     const isCancelled = isStopped
     let release = null
+    let sentRows = []
     try {
       // At most RERANK_MAX_IN_FLIGHT $rerank calls at once, whatever fired
       // them: every finished batch used to fire one per row (ocl_issues#2849).
@@ -5076,11 +5077,12 @@ const MapProject = () => {
       }
       // Score the candidates that arrived while this call waited its turn too.
       const latestRerankRows = buildRerankRowsForRow(index)
+      sentRows = latestRerankRows.length ? latestRerankRows : rerankRows
       // service.request rejects on a non-2xx; service.post resolved a 5xx as if
       // it scored nothing, and never settled on a 429. A 429 is waited out.
       const result = await requestWithCapacityRetry(() => service.request('POST', {
         q: query,
-        rows: latestRerankRows.length ? latestRerankRows : rerankRows,
+        rows: sentRows,
         ...(encoderModel ? { encoder_model: encoderModel } : {})
       }, null, {headers: attrHeaders({rowIndex: index, algorithmId: 'reranker', isRunTraffic, capacityAware: true}), handlesThrottle: true, isCancelled: isStopped, timeout: HEAVY_REQUEST_TIMEOUT_MS}), {
         gate: getCapacityGate(service.URL),
@@ -5177,7 +5179,8 @@ const MapProject = () => {
       // an older encoder or row input (ocl_issues#2849).
       if(rerankRerunNeededRef.current.has(index)) {
         rerankRerunNeededRef.current.delete(index)
-        scheduleRerankRef.current(index)
+        if(hasUnsentRerankRows(buildRerankRowsForRow(index), sentRows))
+          scheduleRerankRef.current(index)
       }
     }
   }
