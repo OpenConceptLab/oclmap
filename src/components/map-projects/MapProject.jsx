@@ -90,7 +90,7 @@ import MapProjectDeleteConfirmDialog from './MapProjectDeleteConfirmDialog';
 import ConfigurationForm from './ConfigurationForm'
 import Controls from './Controls'
 import DataGridControls from './DataGridControls'
-import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, getBridgeToLoad, spendsMatchQuota, shouldStopAIStep, createAILimit, getCancelledAIStage, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
+import { getPreviewEligibleRowIndexes, getRowsToProcess, countAIOnlyRows, getAutoMatchAIOnOpen, takeRunRows, clearRunRowStatuses, canRunAlgorithm, getBridgeToLoad, spendsMatchQuota, shouldStopAIStep, createAILimit, getCancelledAIStage, getAIRequestIdempotencyKey, getCandidatePoolFingerprint, hasCurrentAnalysis, getScispacyRowResults, getPendingRowLookups, waitForLookups, AI_LOOKUP_WAIT_MS, RERANK_LOOKUP_WAIT_MS, hasUnsentRerankRows, RERANK_MAX_IN_FLIGHT, isScispacyWarmingUp } from './autoMatchRows'
 import { aiOnByDefault, getMaxRunRows, getMapperSettings, getProjectUser } from '@openconceptlab/oclmap-extensions'
 import { createAutosaveScheduler, createLatestSender, hasSaveInFlight, isToldOnLeave, recordReadOnlyRefusal, saveOnLeave, sendAfter, trackSave, whenSaved, installUnloadGuard, SAVE_SKIPPED } from './autosave'
 import { blockLeaving, continueLeaving, createEditTracker, createRunClosers, getRunLeaveMessageKey, isUnsavedNewProject, shouldAskBeforeLeaving, shouldWarnBeforeUnload } from './leaveGuard'
@@ -4682,7 +4682,7 @@ const MapProject = () => {
           // rowMatchState with append=true so existing candidates from
           // previous pages stay put.
           const appendedResults = get(data, '0.results') || []
-          const appendPayload = {row: __row, results: appendedResults}
+          const appendPayload = {row: get(data, '0.row') || __row, results: appendedResults}
           mergeIntoRowMatchState(__row.__index, normalizeAlgorithmInvocation(appendPayload, {
             algorithmId: algoId,
             algorithmConfig: algoDef,
@@ -4709,12 +4709,12 @@ const MapProject = () => {
           const currentAlgo = algoId ? getAlgoDef(algoId) : null
           // Single-algo native path: $match's reranker:true returns scores
           // inline, so mergeIntoRowMatchState already wrote rerank_score on
-          // the ConceptRows. Mark rerank done. Other paths: scheduleRerank
-          // picks up pending ConceptRows via the debounced trigger.
+          // the ConceptRows. Mark rerank done.
           if(!isMultiAlgo && (currentAlgo?.provider === 'ocl' && !['ocl-bridge', 'ocl-ciel-bridge', 'ocl-scispacy'].includes(currentAlgo.type)))
             markAlgo(__row.__index, 'rerank', 1)
-          else
-            scheduleRerank(__row.__index)
+          // Every path: picks up ConceptRows still without a score, $match's
+          // too when it couldn't rerank. A no-op when all have one.
+          scheduleRerank(__row.__index)
         }
           if(scrollToBottom) {
             setTimeout(() => {
@@ -5016,13 +5016,6 @@ const MapProject = () => {
         // Another rerank for the row may have started meanwhile: join it.
         if(inFlightRerankRef.current.has(index))
           return rerank(index, isBulk, isRunTraffic)
-        // The settling lookups fired scheduleRerank via settle()/writeConceptCachePatch,
-        // setting a 300ms debounce timer. Clear it — we're already inside rerank() and
-        // about to run, so that timer would only queue a redundant rerankRerunNeeded.
-        if(rerankDebounceRef.current[index]) {
-          clearTimeout(rerankDebounceRef.current[index])
-          delete rerankDebounceRef.current[index]
-        }
       }
     }
     const rerankRows = buildRerankRowsForRow(index)
@@ -5044,6 +5037,12 @@ const MapProject = () => {
         proposeMapping()
       return null
     }
+    // A debounced rerank still waiting is for the same candidates. Firing
+    // later, it would only send them again.
+    if(rerankDebounceRef.current[index]) {
+      clearTimeout(rerankDebounceRef.current[index])
+      delete rerankDebounceRef.current[index]
+    }
     // A rerank in this run already stayed refused for the whole cap: don't
     // ask again, the row's rerank is throttled ("not run, retry").
     if(isRunTraffic && isRunThrottled('rerank')) {
@@ -5057,6 +5056,7 @@ const MapProject = () => {
     const service = APIService.concepts().appendToUrl('$rerank/')
     const isCancelled = isStopped
     let release = null
+    let sentRows = []
     try {
       // At most RERANK_MAX_IN_FLIGHT $rerank calls at once, whatever fired
       // them: every finished batch used to fire one per row (ocl_issues#2849).
@@ -5076,11 +5076,12 @@ const MapProject = () => {
       }
       // Score the candidates that arrived while this call waited its turn too.
       const latestRerankRows = buildRerankRowsForRow(index)
+      sentRows = latestRerankRows.length ? latestRerankRows : rerankRows
       // service.request rejects on a non-2xx; service.post resolved a 5xx as if
       // it scored nothing, and never settled on a 429. A 429 is waited out.
       const result = await requestWithCapacityRetry(() => service.request('POST', {
         q: query,
-        rows: latestRerankRows.length ? latestRerankRows : rerankRows,
+        rows: sentRows,
         ...(encoderModel ? { encoder_model: encoderModel } : {})
       }, null, {headers: attrHeaders({rowIndex: index, algorithmId: 'reranker', isRunTraffic, capacityAware: true}), handlesThrottle: true, isCancelled: isStopped, timeout: HEAVY_REQUEST_TIMEOUT_MS}), {
         gate: getCapacityGate(service.URL),
@@ -5177,7 +5178,8 @@ const MapProject = () => {
       // an older encoder or row input (ocl_issues#2849).
       if(rerankRerunNeededRef.current.has(index)) {
         rerankRerunNeededRef.current.delete(index)
-        scheduleRerankRef.current(index)
+        if(hasUnsentRerankRows(buildRerankRowsForRow(index), sentRows))
+          scheduleRerankRef.current(index)
       }
     }
   }
