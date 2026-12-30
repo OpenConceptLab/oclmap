@@ -71,7 +71,7 @@ import { OperationsContext } from '../app/LayoutContext';
 import APIService, { getThrottlingDetails, isTransientNetworkError, retryWithBackoff } from '../../services/APIService';
 import { matchToken, lookupTokenFor, needsSessionToken, needsSessionLookupToken, withoutTokens, withSavedTokenURL, withoutLocalKeys, isAbsoluteURL } from '../../services/tokenScope'
 import { buildAttributionHeaders, buildConfigSnapshot, findRerunParent, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
-import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
+import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, createOutageGuard, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
 import { decideNewProjectGate, getOwnersToken } from '../../common/mapProjects'
 import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, getAvailableOwner, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, isLoggedIn, signInWait } from '../../common/utils';
 import { withoutAIAssistantUsage } from '../../common/aiAssistantUsage';
@@ -311,6 +311,10 @@ const MapProject = () => {
   const rerankLimiterRef = React.useRef(null)
   if(!rerankLimiterRef.current)
     rerankLimiterRef.current = createLimiter(RERANK_MAX_IN_FLIGHT)
+  // Once a run finds the reranker down, its other rows don't wait and retry too.
+  const rerankOutageRef = React.useRef(null)
+  if(!rerankOutageRef.current)
+    rerankOutageRef.current = createOutageGuard()
   // The requests waiting for capacity now, each with its rows, for the
   // "Waiting for capacity" notices.
   const capacityWaitsRef = React.useRef(new Map())
@@ -2717,6 +2721,7 @@ const MapProject = () => {
     // stopped run can't carry on once the next one starts (ocl_issues#2849).
     const isRunStopped = () => Boolean(abortRef.current || !isCurrentRun())
     throttledRunRowsRef.current = {}
+    rerankOutageRef.current.reset()
 
     // Function to process a single batch
     const processBatch = async (_repo, rowBatch, algo) => {
@@ -2870,6 +2875,8 @@ const MapProject = () => {
     // Reranks the run's rows, at most maxConcurrent at once, through the same
     // limiter as every other rerank. Stop returns at once.
     const processRerankWithConcurrency = async (_rows, maxConcurrent = 2) => {
+      // Rows skipped in an outage get ranked here if the reranker is back.
+      rerankOutageRef.current.checkNow()
       const finished = await runWithConcurrency(_rows, {
         concurrency: maxConcurrent,
         shouldAbort: isRunStopped,
@@ -5079,7 +5086,7 @@ const MapProject = () => {
       sentRows = latestRerankRows.length ? latestRerankRows : rerankRows
       // service.request rejects on a non-2xx; service.post resolved a 5xx as if
       // it scored nothing, and never settled on a 429. A 429 is waited out.
-      const result = await requestWithCapacityRetry(() => service.request('POST', {
+      const result = await rerankOutageRef.current.request(() => service.request('POST', {
         q: query,
         rows: sentRows,
         ...(encoderModel ? { encoder_model: encoderModel } : {})
@@ -5088,6 +5095,7 @@ const MapProject = () => {
         isCancelled,
         onCapacity: noteCapacity,
         ...trackCapacityWait([index], {algo: 'reranker'}),
+        always: !isRunTraffic,
       })
       if(result.reason === 'cancelled') {
         rerankRerunNeededRef.current.delete(index)
@@ -5109,7 +5117,7 @@ const MapProject = () => {
           return null
         if(handlePreviewLimitError(result.error, index, 'rerank', {isRun: isRunTraffic, stopPhase: 'rerank'}))
           return null
-        log({action: 'rerank_failed', description: `Rerank failed with ${encoderModel}`, extras: {status: result.error?.response?.status || null, error: result.error?.response?.data?.detail || result.error?.message || null}}, index)
+        log({action: 'rerank_failed', description: `Rerank failed with ${encoderModel}`, extras: {status: result.error?.response?.status || null, error: result.error?.response?.data?.detail || result.error?.message || null, ...(result.skipped ? {skipped: true} : {})}}, index)
         markAlgo(index, 'rerank', -2)
         return null
       }

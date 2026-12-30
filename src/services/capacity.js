@@ -378,3 +378,63 @@ export const createLimiter = max => {
   }
   return { acquire, active: () => active, waiting: () => waiting.length }
 }
+
+// How long a run's requests to a service that's down fail unsent before one
+// of them checks it again.
+export const OUTAGE_CHECK_MS = 60 * 1000
+
+/**
+ * Shared by a run's requests to one service, so its outage costs one request's
+ * retries, not every row's. Once a request's retries run out, the rest fail at
+ * once with its error and skipped: true. Every OUTAGE_CHECK_MS one is sent,
+ * without retries, to check; those asked for meanwhile wait for its answer.
+ */
+export const createOutageGuard = ({ now = Date.now } = {}) => {
+  let error = null
+  let checkAt = 0
+  let check = null
+  let generation = 0
+
+  const send = async (sendRequest, opts) => {
+    const sentIn = generation
+    const result = await requestWithCapacityRetry(sendRequest, opts)
+    const answered = result.ok || result.reason === 'error'
+    if(answered && sentIn === generation) {
+      error = !result.ok && isRetryableError(result.error) ? result.error : null
+      checkAt = now() + OUTAGE_CHECK_MS
+    }
+    return result
+  }
+
+  return {
+    // Takes requestWithCapacityRetry's arguments, plus always: send it even
+    // during an outage, with its retries, for a request made by hand.
+    request: async (sendRequest, { always = false, ...opts } = {}) => {
+      while(error && !always) {
+        if(check) {
+          await check
+          continue
+        }
+        if(now() < checkAt)
+          return { ok: false, reason: 'error', error, attempts: 0, waitedMs: 0, skipped: true }
+        const ownCheck = send(sendRequest, { ...opts, maxRetries: 0 })
+        check = ownCheck
+        try {
+          return await ownCheck
+        } finally {
+          if(check === ownCheck)
+            check = null
+        }
+      }
+      return send(sendRequest, opts)
+    },
+    // The next request checks the service, however recent the last check.
+    checkNow: () => { checkAt = 0 },
+    // Forgets the outage. A request sent before this no longer counts.
+    reset: () => {
+      generation += 1
+      error = null
+      check = null
+    },
+  }
+}
