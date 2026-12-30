@@ -124,7 +124,7 @@ import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
 import { getPreviewLimitError, isAIPreviewLimitError, isPreviewLimitError } from './previewLimits'
 import { fetchNewProjectNotice } from '../common/useCapabilityNote'
-import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
+import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runRerankPass, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
 import { getAIAssistantChoices, getModelUsed, getPromptTemplateKey, createLatestRequestGate } from './aiVisibility'
 import { DEFAULT_ENCODER_MODEL } from './rerankerModels'
 import { normalizeAlgorithmInvocation, hasSuccessfulAlgorithmResponse, getAlgorithmStagesFromResponses, lookupStatusRank, buildRecommendableConceptEntry, buildRerankRow, conceptDefHasUsableName, stripConstantClassAndDatatype, buildLookupConceptUrl, serializeCandidates, toStoredRowMatchState } from './normalizers'
@@ -315,6 +315,10 @@ const MapProject = () => {
   const rerankOutageRef = React.useRef(null)
   if(!rerankOutageRef.current)
     rerankOutageRef.current = createOutageGuard()
+  // Rows whose last rerank failed, for the run's final pass and its notice.
+  const rerankFailedRowsRef = React.useRef(new Set())
+  // The run's rows until its final rerank pass ends, else null.
+  const rerankRunRowsRef = React.useRef(null)
   // The requests waiting for capacity now, each with its rows, for the
   // "Waiting for capacity" notices.
   const capacityWaitsRef = React.useRef(new Map())
@@ -2722,6 +2726,8 @@ const MapProject = () => {
     const isRunStopped = () => Boolean(abortRef.current || !isCurrentRun())
     throttledRunRowsRef.current = {}
     rerankOutageRef.current.reset()
+    rerankFailedRowsRef.current = new Set()
+    rerankRunRowsRef.current = null
 
     // Function to process a single batch
     const processBatch = async (_repo, rowBatch, algo) => {
@@ -2875,12 +2881,12 @@ const MapProject = () => {
     // Reranks the run's rows, at most maxConcurrent at once, through the same
     // limiter as every other rerank. Stop returns at once.
     const processRerankWithConcurrency = async (_rows, maxConcurrent = 2) => {
-      // Rows skipped in an outage get ranked here if the reranker is back.
-      rerankOutageRef.current.checkNow()
-      const finished = await runWithConcurrency(_rows, {
+      const finished = await runRerankPass(_rows, {
         concurrency: maxConcurrent,
         shouldAbort: isRunStopped,
         shouldSkipRest: () => Boolean(rerankQuotaStopRef.current),
+        outage: rerankOutageRef.current,
+        isFailed: row => rerankFailedRowsRef.current.has(row.__index),
         run: row => rerank(row.__index, true).catch(() => null),
       })
       if(!finished && isCurrentRun())
@@ -2959,6 +2965,8 @@ const MapProject = () => {
           return next
         })
         isBulkMatchRunningRef.current = true
+        if(_selectedAlgos.length)
+          rerankRunRowsRef.current = new Set(map(rowsToProcess, '__index'))
         try {
           for(const algo of _selectedAlgos) {
             if(isRunStopped()) break
@@ -2981,6 +2989,8 @@ const MapProject = () => {
           rowsToProcess
         if(_selectedAlgos.length)
           await processRerankWithConcurrency(finishedRows, 2)
+        if(isCurrentRun())
+          rerankRunRowsRef.current = null
         const runAIStep = Boolean(inAIAssistantGroup && autoRunAIAnalysis && !isRunStopped())
         if(runAIStep)
           await new Promise(resolve => setTimeout(resolve, 1000))
@@ -3016,6 +3026,11 @@ const MapProject = () => {
             count: uniq(flatten(values(rowsByAlgo))).length,
             details: describeRows(rowsByAlgo),
           }))
+        }
+        const unrankedRows = map(rowsToProcess, '__index').filter(index => rerankFailedRowsRef.current.has(index))
+        if(!isRunStopped() && unrankedRows.length) {
+          projectLog({action: 'auto_match_rows_unranked', extras: {row_indexes: unrankedRows}})
+          endOfRunNotices.push(t('map_project.auto_match_rows_unranked', {count: unrankedRows.length, rows: formatRowNumbers(unrankedRows)}))
         }
         // Rows the server stayed too busy for weren't run: say so apart from
         // the failures (ocl_issues#2849).
@@ -3059,6 +3074,8 @@ const MapProject = () => {
         // way (ocl_issues#2849).
         if(runStarted)
           scheduleAutoSave(isRunStopped() ? 'auto_match_stopped' : 'auto_match')
+        if(isCurrentRun())
+          rerankRunRowsRef.current = null
         await closeRun(isRunStopped())
         refreshMapperQuotaCache()
       }
@@ -5059,6 +5076,7 @@ const MapProject = () => {
     let settleInFlight
     const ownInFlight = new Promise(resolve => { settleInFlight = resolve })
     inFlightRerankRef.current.set(index, ownInFlight)
+    rerankFailedRowsRef.current.delete(index)
     markAlgo(index, 'rerank', 0)
     const service = APIService.concepts().appendToUrl('$rerank/')
     const isCancelled = isStopped
@@ -5095,8 +5113,7 @@ const MapProject = () => {
         isCancelled,
         onCapacity: noteCapacity,
         ...trackCapacityWait([index], {algo: 'reranker'}),
-        // A row whose lookups end after matching isn't run traffic, yet is the run's.
-        always: !isRunTraffic && !runClosersRef.current.hasOpen(),
+        always: !isRunTraffic,
       })
       if(result.reason === 'cancelled') {
         rerankRerunNeededRef.current.delete(index)
@@ -5119,6 +5136,7 @@ const MapProject = () => {
         if(handlePreviewLimitError(result.error, index, 'rerank', {isRun: isRunTraffic, stopPhase: 'rerank'}))
           return null
         log({action: 'rerank_failed', description: `Rerank failed with ${encoderModel}`, extras: {status: result.error?.response?.status || null, error: result.error?.response?.data?.detail || result.error?.message || null, ...(result.skipped ? {skipped: true} : {})}}, index)
+        rerankFailedRowsRef.current.add(index)
         markAlgo(index, 'rerank', -2)
         return null
       }
@@ -5175,6 +5193,7 @@ const MapProject = () => {
       return response
     } catch (e) {
       log({action: 'rerank_failed', description: `Rerank failed with ${encoderModel}`, extras: {error: e?.message || null}}, index)
+      rerankFailedRowsRef.current.add(index)
       markAlgo(index, 'rerank', -2)
       return null
     } finally {
@@ -5215,12 +5234,14 @@ const MapProject = () => {
     // active automatch_run_id (algorithm_id 'reranker') instead of defaulting
     // to mapper-ui-manual. Internally consistent: if we treat this as a
     // bulk-run rerank for gating, we attribute it to the run.
-    const isRunTraffic = Boolean(isBulkMatchRunningRef.current && bulkMatchAlgoIdsRef.current.length > 0)
+    const isMatching = Boolean(isBulkMatchRunningRef.current && bulkMatchAlgoIdsRef.current.length > 0)
+    // A row whose lookups end after matching is still the run's.
+    const isRunTraffic = isMatching || Boolean(rerankRunRowsRef.current?.has(rowIndex))
     // An algorithm the server stayed too busy for (-4), or that isn't
     // available to this user (-3), is settled too: the row's other
     // candidates still get ranked (ocl_issues#2849).
     const isSettled = value => value === 1 || value === -2 || value === -3 || value === -4
-    if(isRunTraffic) {
+    if(isMatching) {
       // Bulk auto-match: wait until all selected algos are done (success or failed) for this row.
       const allDone = bulkMatchAlgoIdsRef.current.every(id => isSettled(stage[id]))
       if(!allDone) return

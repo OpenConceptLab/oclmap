@@ -379,32 +379,50 @@ export const createLimiter = max => {
   return { acquire, active: () => active, waiting: () => waiting.length }
 }
 
-// How long a run's requests to a service that's down fail unsent before one
-// of them checks it again.
+// How long requests to a service that's down fail unsent before one of them
+// checks it again.
 export const OUTAGE_CHECK_MS = 60 * 1000
+// Failures in a row, with no success between them, that make an outage. One
+// alone can be that request's own: $rerank answers 503 for a row it can't score.
+const OUTAGE_FAILURES = 2
 
 /**
- * Shared by a run's requests to one service, so its outage costs one request's
- * retries, not every row's. Once a request's retries run out, the rest fail at
- * once with its error and skipped: true. Every OUTAGE_CHECK_MS one is sent,
- * without retries, to check; those asked for meanwhile wait for its answer.
+ * Shared by a run's requests to one service, so its outage costs a request or
+ * two their retries, not every row. While it's down, requests fail at once with
+ * its error and skipped: true. Once a check is due, the next request is sent,
+ * without retries, and those asked for meanwhile wait for its answer. It's also
+ * a gate runWithConcurrency can hold its queue on until the check is due.
  */
-export const createOutageGuard = ({ now = Date.now } = {}) => {
+export const createOutageGuard = ({ checkMs = OUTAGE_CHECK_MS, now = Date.now, sleep = defaultSleep } = {}) => {
   let error = null
+  let failures = 0
   let checkAt = 0
   let check = null
+  let hadOutage = false
   let generation = 0
 
-  const send = async (sendRequest, opts) => {
+  const noteFailure = (failure, isCheck) => {
+    failures += 1
+    if(isCheck || (!error && failures >= OUTAGE_FAILURES)) {
+      error = failure
+      hadOutage = true
+      checkAt = now() + checkMs
+    }
+  }
+  const send = async (sendRequest, opts, isCheck = false) => {
     const sentIn = generation
     const result = await requestWithCapacityRetry(sendRequest, opts)
-    const answered = result.ok || result.reason === 'error'
-    if(answered && sentIn === generation) {
-      error = !result.ok && isRetryableError(result.error) ? result.error : null
-      checkAt = now() + OUTAGE_CHECK_MS
+    if(sentIn !== generation)
+      return result
+    if(result.reason === 'error' && isRetryableError(result.error))
+      noteFailure(result.error, isCheck)
+    else if(result.ok || result.reason === 'error') {
+      error = null
+      failures = 0
     }
     return result
   }
+  const pausedForMs = () => error ? Math.max(checkAt - now(), 0) : 0
 
   return {
     // Takes requestWithCapacityRetry's arguments, plus always: send it even
@@ -412,12 +430,14 @@ export const createOutageGuard = ({ now = Date.now } = {}) => {
     request: async (sendRequest, { always = false, ...opts } = {}) => {
       while(error && !always) {
         if(check) {
-          await check
+          const { settled } = await untilCancelled(check, opts.isCancelled, { pollMs: opts.pollMs })
+          if(!settled)
+            return { ok: false, reason: 'cancelled', error, attempts: 0, waitedMs: 0 }
           continue
         }
-        if(now() < checkAt)
+        if(pausedForMs() > 0)
           return { ok: false, reason: 'error', error, attempts: 0, waitedMs: 0, skipped: true }
-        const ownCheck = send(sendRequest, { ...opts, maxRetries: 0 })
+        const ownCheck = send(sendRequest, { ...opts, maxRetries: 0 }, true)
         check = ownCheck
         try {
           return await ownCheck
@@ -428,13 +448,26 @@ export const createOutageGuard = ({ now = Date.now } = {}) => {
       }
       return send(sendRequest, opts)
     },
-    // The next request checks the service, however recent the last check.
-    checkNow: () => { checkAt = 0 },
+    pausedForMs,
+    isPaused: () => pausedForMs() > 0,
+    // Resolves true once a check is due or maxMs has passed, false if cancelled.
+    wait: async (isCancelled = () => false, { pollMs, maxMs = Infinity } = {}) => {
+      const until = now() + maxMs
+      while(pausedForMs() > 0 && now() < until) {
+        if(!(await sleepUnlessCancelled(Math.min(pausedForMs(), until - now(), pollMs || POLL_MS), isCancelled, { sleep, pollMs })))
+          return false
+      }
+      return true
+    },
+    // Whether the service was found down since the last reset.
+    hadOutage: () => hadOutage,
     // Forgets the outage. A request sent before this no longer counts.
     reset: () => {
       generation += 1
       error = null
+      failures = 0
       check = null
+      hadOutage = false
     },
   }
 }

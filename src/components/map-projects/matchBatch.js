@@ -208,3 +208,19 @@ export const requestSingleMatch = async (send, { retryOptions = {} } = {}) => {
     ...(result.reason === 'throttled' ? {limit: result.limit, retryAt: result.retryAt} : {}),
   }
 }
+
+// How long in all a run's final rerank pass waits for a reranker that's down.
+export const RERANK_OUTAGE_HOLD_MS = 3 * 60 * 1000
+
+/**
+ * A run's final rerank pass: runWithConcurrency, holding the queue while the
+ * reranker is down, up to maxHoldMs in all; the rows left then fail at once.
+ * If it came back, the rows its outage failed (isFailed) are reranked too.
+ */
+export const runRerankPass = async (rows, {outage, isFailed, maxHoldMs = RERANK_OUTAGE_HOLD_MS, ...options}) => {
+  if(!(await runWithConcurrency(rows, {...options, gate: outage, maxHoldMs})))
+    return false
+  if(!outage.hadOutage() || outage.isPaused())
+    return true
+  return runWithConcurrency(rows.filter(isFailed), {...options, gate: outage, maxHoldMs: 0})
+}

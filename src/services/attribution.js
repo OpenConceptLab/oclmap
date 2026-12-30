@@ -246,6 +246,7 @@ export const summarizeRunCompletion = ({
   let completed = 0
   let failed = 0
   let throttled = 0
+  let unranked = 0
   rowIndices.forEach(idx => {
     const stage = rowStages[idx] || {}
     const attempted = stageIds.map(id => stage[id]).filter(s => s !== undefined && s !== -1)
@@ -253,6 +254,8 @@ export const summarizeRunCompletion = ({
     // A row whose rerank stayed throttled is matched but not ranked. An AI-only
     // run doesn't rerank, so a rerank stage isn't part of its outcome.
     if(attempted.some(s => s === -4) || (!aiOnly && stage.rerank === -4)) throttled += 1
+    // One whose rerank failed is matched but not ranked too.
+    if(!aiOnly && stage.rerank === -2) unranked += 1
     if(attempted.some(s => s === 1)) completed += 1
     else if(attempted.every(s => s === -2)) failed += 1
   })
@@ -266,6 +269,6 @@ export const summarizeRunCompletion = ({
   // (ocl_issues#2849).
   else if(throttled) completion_status = 'partial'
   else if(completed === 0) completion_status = 'failed'
-  else if(completed < total) completion_status = 'partial'
+  else if(completed < total || unranked) completion_status = 'partial'
   return { completed_rows: completed, failed_rows: failed, completion_status }
 }

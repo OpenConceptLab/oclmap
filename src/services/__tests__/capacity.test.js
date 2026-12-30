@@ -725,116 +725,159 @@ test('requestWithCapacityRetry: a request dropped because its run was stopped is
 
 // ── createOutageGuard: a service that's down fails a run's rows at once ──
 
-const outageSetup = () => {
+const down = httpError(503, {headers: {'retry-after': '30'}})
+const outageSetup = async ({isDown = true} = {}) => {
   const clock = virtualClock()
-  const guard = createOutageGuard({now: clock.now})
+  const guard = createOutageGuard({now: clock.now, sleep: clock.sleep})
   const opts = {now: clock.now, sleep: clock.sleep, random: () => 0}
+  if(isDown) {
+    await guard.request(scripted(down).send, {...opts, maxRetries: 0})
+    await guard.request(scripted(down).send, {...opts, maxRetries: 0})
+  }
   return {clock, guard, opts}
 }
-const down = httpError(503, {headers: {'retry-after': '30'}})
+const nextTick = () => new Promise(resolve => setTimeout(resolve, 0))
 
-test('createOutageGuard: the first request to find the service down uses its retries', async () => {
-  const {clock, guard, opts} = outageSetup()
+test('createOutageGuard: until an outage is known, a request uses its retries', async () => {
+  const {clock, guard, opts} = await outageSetup({isDown: false})
   const service = scripted(down)
-  const result = await guard.request(service.send, opts)
-  assert.equal(result.ok, false)
+  assert.equal((await guard.request(service.send, opts)).ok, false)
   assert.equal(service.sent.length, 3)
   assert.equal(clock.t, 60000)
 })
 
-test('createOutageGuard: later requests fail at once, unsent, with the outage\'s error', async () => {
-  const {clock, guard, opts} = outageSetup()
+test('createOutageGuard: one failing request is not an outage', async () => {
+  const {guard, opts} = await outageSetup({isDown: false})
   await guard.request(scripted(down).send, opts)
+  assert.equal(guard.isPaused(), false)
+  await guard.request(scripted(ok()).send, opts)
+  await guard.request(scripted(down).send, opts)
+  assert.equal(guard.isPaused(), false, 'a success in between starts the count again')
+  assert.equal(guard.hadOutage(), false)
+})
+
+test('createOutageGuard: once two requests in a row fail, later ones fail at once, unsent', async () => {
+  const {clock, guard, opts} = await outageSetup()
   const before = clock.t
   const service = scripted(ok())
-  const result = await guard.request(service.send, opts)
-  assert.deepEqual(result, {ok: false, reason: 'error', error: down, attempts: 0, waitedMs: 0, skipped: true})
+  assert.deepEqual(await guard.request(service.send, opts), {ok: false, reason: 'error', error: down, attempts: 0, waitedMs: 0, skipped: true})
   assert.equal(service.sent.length, 0)
   assert.equal(clock.t, before)
+  assert.equal(guard.isPaused(), true)
+  assert.equal(guard.hadOutage(), true)
 })
 
 test('createOutageGuard: a minute later one request checks again, without retries', async () => {
-  const {clock, guard, opts} = outageSetup()
-  await guard.request(scripted(down).send, opts)
+  const {clock, guard, opts} = await outageSetup()
   clock.t += 60000
-  const probe = scripted(down)
-  assert.equal((await guard.request(probe.send, opts)).ok, false)
-  assert.equal(probe.sent.length, 1)
-  const next = scripted(ok())
-  assert.equal((await guard.request(next.send, opts)).skipped, true)
-  assert.equal(next.sent.length, 0)
+  assert.equal(guard.isPaused(), false)
+  const check = scripted(down)
+  assert.equal((await guard.request(check.send, opts)).ok, false)
+  assert.equal(check.sent.length, 1)
+  assert.equal(guard.pausedForMs(), 60000)
+  assert.equal((await guard.request(scripted(ok()).send, opts)).skipped, true)
+})
+
+test('createOutageGuard: a request sent before the outage was known does not put off the next check', async () => {
+  const {clock, guard, opts} = await outageSetup({isDown: false})
+  let fail
+  const slow = guard.request(() => new Promise((_, reject) => { fail = reject }), {...opts, maxRetries: 0})
+  await nextTick()
+  await guard.request(scripted(down).send, {...opts, maxRetries: 0})
+  await guard.request(scripted(down).send, {...opts, maxRetries: 0})
+  clock.t += 50000
+  fail(down)
+  await slow
+  assert.equal(guard.pausedForMs(), 10000)
 })
 
 test('createOutageGuard: requests asked for during a check wait for it, and are sent once it succeeds', async () => {
-  const {clock, guard, opts} = outageSetup()
-  await guard.request(scripted(down).send, opts)
+  const {clock, guard, opts} = await outageSetup()
   clock.t += 60000
   let answer
-  const probe = guard.request(() => new Promise(resolve => { answer = resolve }), opts)
+  const check = guard.request(() => new Promise(resolve => { answer = resolve }), opts)
   const other = scripted(ok(['other']))
   const waiting = guard.request(other.send, opts)
-  await new Promise(resolve => setTimeout(resolve, 0))
+  await nextTick()
   assert.equal(other.sent.length, 0)
   answer(ok())
-  assert.equal((await probe).ok, true)
+  assert.equal((await check).ok, true)
   assert.deepEqual((await waiting).response.data, ['other'])
 })
 
 test('createOutageGuard: requests waiting on a check that fails are skipped', async () => {
-  const {clock, guard, opts} = outageSetup()
-  await guard.request(scripted(down).send, opts)
+  const {clock, guard, opts} = await outageSetup()
   clock.t += 60000
   let fail
-  const probe = guard.request(() => new Promise((_, reject) => { fail = reject }), opts)
+  const check = guard.request(() => new Promise((_, reject) => { fail = reject }), opts)
   const other = scripted(ok())
   const waiting = guard.request(other.send, opts)
-  await new Promise(resolve => setTimeout(resolve, 0))
+  await nextTick()
   fail(down)
-  await probe
+  await check
   assert.equal((await waiting).skipped, true)
   assert.equal(other.sent.length, 0)
 })
 
-test('createOutageGuard: checkNow lets the next request check before the minute is up', async () => {
-  const {guard, opts} = outageSetup()
-  await guard.request(scripted(down).send, opts)
-  guard.checkNow()
-  assert.equal((await guard.request(scripted(ok()).send, opts)).ok, true)
-  const next = scripted(down, ok())
-  assert.equal((await guard.request(next.send, opts)).ok, true)
-  assert.equal(next.sent.length, 2, 'retries are back once the service answers')
+test('createOutageGuard: Stop ends a wait on a check that never answers', async () => {
+  const {clock, guard, opts} = await outageSetup()
+  clock.t += 60000
+  guard.request(() => new Promise(() => {}), opts)
+  let stopped = false
+  const waiting = guard.request(scripted(ok()).send, {...opts, isCancelled: () => stopped})
+  await nextTick()
+  stopped = true
+  assert.equal((await waiting).reason, 'cancelled')
 })
 
 test('createOutageGuard: a stopped check leaves the next request to check', async () => {
-  const {guard, opts} = outageSetup()
-  await guard.request(scripted(down).send, opts)
-  guard.checkNow()
+  const {clock, guard, opts} = await outageSetup()
+  clock.t += 60000
   assert.equal((await guard.request(scripted(ok()).send, {...opts, isCancelled: () => true})).reason, 'cancelled')
   assert.equal((await guard.request(scripted(ok()).send, opts)).ok, true)
 })
 
+test('createOutageGuard: a busy server (429) on a check is waited out', async () => {
+  const {clock, guard, opts} = await outageSetup()
+  clock.t += 60000
+  const check = scripted(throttled(5), ok())
+  assert.equal((await guard.request(check.send, opts)).ok, true)
+  assert.equal(guard.isPaused(), false)
+})
+
 test('createOutageGuard: an error from the service itself is not an outage', async () => {
-  const {guard, opts} = outageSetup()
+  const {guard, opts} = await outageSetup({isDown: false})
   await guard.request(scripted(httpError(400)).send, opts)
-  assert.equal((await guard.request(scripted(ok()).send, opts)).ok, true)
+  await guard.request(scripted(httpError(500)).send, opts)
+  assert.equal(guard.isPaused(), false)
 })
 
 test('createOutageGuard: always sends a request asked for by hand, and its success ends the outage', async () => {
-  const {guard, opts} = outageSetup()
-  await guard.request(scripted(down).send, opts)
+  const {guard, opts} = await outageSetup()
   assert.equal((await guard.request(scripted(down, ok()).send, {...opts, always: true})).ok, true)
+  assert.equal(guard.isPaused(), false)
   assert.equal((await guard.request(scripted(ok()).send, opts)).ok, true)
 })
 
 test('createOutageGuard: reset forgets the outage, and results of requests sent before it', async () => {
-  const {guard, opts} = outageSetup()
-  await guard.request(scripted(down).send, opts)
+  const {guard, opts} = await outageSetup()
   guard.reset()
-  let fail
-  const old = guard.request(() => new Promise((_, reject) => { fail = reject }), {...opts, maxRetries: 0})
+  assert.equal(guard.hadOutage(), false)
+  const fails = []
+  const old = [1, 2].map(() => guard.request(() => new Promise((_, reject) => { fails.push(reject) }), {...opts, maxRetries: 0}))
+  await nextTick()
   guard.reset()
-  await new Promise(resolve => setTimeout(resolve, 0))
-  fail(down)
-  await old
-  assert.equal((await guard.request(scripted(ok()).send, opts)).ok, true)
+  fails.forEach(fail => fail(down))
+  await Promise.all(old)
+  assert.equal(guard.isPaused(), false)
+})
+
+test('createOutageGuard: wait holds until the next check is due, or until cancelled', async () => {
+  const {clock, guard} = await outageSetup()
+  assert.equal(await guard.wait(() => false, {maxMs: 20000}), true)
+  assert.equal(guard.pausedForMs(), 40000)
+  assert.equal(await guard.wait(), true)
+  assert.equal(guard.pausedForMs(), 0)
+  assert.equal(clock.t, 60000)
+  assert.equal(await guard.wait(() => true), true, 'nothing to wait for')
 })
