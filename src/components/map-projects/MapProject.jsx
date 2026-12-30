@@ -5095,7 +5095,8 @@ const MapProject = () => {
         isCancelled,
         onCapacity: noteCapacity,
         ...trackCapacityWait([index], {algo: 'reranker'}),
-        always: !isRunTraffic,
+        // A row whose lookups end after matching isn't run traffic, yet is the run's.
+        always: !isRunTraffic && !runClosersRef.current.hasOpen(),
       })
       if(result.reason === 'cancelled') {
         rerankRerunNeededRef.current.delete(index)
