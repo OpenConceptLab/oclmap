@@ -838,10 +838,10 @@ test('createOutageGuard: requests asked for during a check wait for it, and are 
   const other = scripted(ok(['other']))
   const waiting = guard.request(other.send, opts)
   await nextTick()
-  assert.equal(other.sent.length, 0)
-  assert.equal(guard.isCheckDue(), false, 'one is under way')
+  const duringCheck = [other.sent.length, guard.isCheckDue()]
   answer(ok())
   assert.equal((await check).ok, true)
+  assert.deepEqual(duringCheck, [0, false])
   assert.deepEqual((await waiting).response.data, ['other'])
 })
 
