@@ -383,7 +383,7 @@
     "auto_match_selected_rows_note_no_count": "请在左侧面板选择行以启用此选项",
     "auto_match_rows_failed": "{{count}} 个输入行匹配失败，缺少候选项：{{details}}。行号从文件的第一个数据行开始计数。请对这些行重新运行 AutoMatch 以重试。",
     "auto_match_rows_failed_algorithm": "{{algorithm}}：第 {{rows}} 行",
-    "auto_match_rows_unranked": "{{count}} 个输入行重新排序失败，候选项未排名：第 {{rows}} 行。请稍后对这些行重新运行 AutoMatch 以完成排名。",
+    "auto_match_rows_unranked_other": "重新排序服务对 {{count}} 个输入行不可用，因此其候选项未排名：第 {{rows}} 行。请稍后对这些行重新运行 AutoMatch 以完成排名。",
     "match_request_failed": "无法获取候选项（{{error}}）。请重试。",
     "waiting_for_capacity": "正在等待容量：由于需求量大，结果可能需要更长时间",
     "waiting_for_capacity_short": "正在等待容量",

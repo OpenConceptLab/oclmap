@@ -106,7 +106,9 @@ export const runMatchBatch = async ({
  * to settle, so a throttled run doesn't drain its queue into more refusals.
  * It holds the queue for at most maxHoldMs in all, however often the pause is
  * extended; after that, and for a pause longer than what's left of it, the
- * items go out and wait (or end throttled) as requests of their own.
+ * items go out and wait (or end throttled) as requests of their own. A gate
+ * that counts outages gets maxHoldMs for each. When its next request is a
+ * check, a random item goes out, as the next ones may fail for their own reasons.
  *
  * shouldAbort stops it at once, even while a request in flight never answers
  * (those are left to finish on their own), and returns false. shouldSkipRest
@@ -115,12 +117,18 @@ export const runMatchBatch = async ({
  */
 export const runWithConcurrency = async (items, {
   concurrency, run, shouldAbort = () => false, shouldSkipRest = () => false, onSkipped, gate = null, maxHoldMs = Infinity, pollMs,
+  random = Math.random,
 }) => {
   const queue = items.slice()
   const active = new Set()
   let heldMs = 0
+  let outages = gate?.outages?.()
   const isHeld = () => Boolean(gate?.isPaused() && gate.pausedForMs() <= maxHoldMs - heldMs)
   while(queue.length || active.size) {
+    if(gate?.outages?.() !== outages) {
+      outages = gate.outages()
+      heldMs = 0
+    }
     while(queue.length && active.size < concurrency) {
       if(shouldAbort())
         return false
@@ -133,7 +141,7 @@ export const runWithConcurrency = async (items, {
       }
       if(isHeld())
         break
-      const item = queue.shift()
+      const [item] = queue.splice(gate?.isCheckDue?.() ? Math.floor(random() * queue.length) : 0, 1)
       const promise = run(item).finally(() => active.delete(promise))
       active.add(promise)
     }
@@ -209,18 +217,27 @@ export const requestSingleMatch = async (send, { retryOptions = {} } = {}) => {
   }
 }
 
-// How long in all a run's final rerank pass waits for a reranker that's down.
+// How long a run's final rerank pass waits for a reranker that's down, each time.
 export const RERANK_OUTAGE_HOLD_MS = 3 * 60 * 1000
 
 /**
  * A run's final rerank pass: runWithConcurrency, holding the queue while the
- * reranker is down, up to maxHoldMs in all; the rows left then fail at once.
- * If it came back, the rows its outage failed (isFailed) are reranked too.
+ * reranker is down, up to maxHoldMs each time; the rows left then fail at once.
+ * The rows that had failed (isFailed) when it was last back up from an outage are
+ * run again at the end with once: true, to be sent once each, whatever the others'
+ * answers: some may fail for their own reasons.
  */
 export const runRerankPass = async (rows, {outage, isFailed, maxHoldMs = RERANK_OUTAGE_HOLD_MS, ...options}) => {
-  if(!(await runWithConcurrency(rows, {...options, gate: outage, maxHoldMs})))
+  const ran = []
+  let missed = []
+  const run = async row => {
+    const result = await options.run(row)
+    ran.push(row)
+    if(outage.outages() && !outage.isDown())
+      missed = ran.filter(isFailed)
+    return result
+  }
+  if(!(await runWithConcurrency(rows, {...options, run, gate: outage, maxHoldMs})))
     return false
-  if(!outage.hadOutage() || outage.isPaused())
-    return true
-  return runWithConcurrency(rows.filter(isFailed), {...options, gate: outage, maxHoldMs: 0})
+  return runWithConcurrency(missed, {...options, run: row => options.run(row, {once: true})})
 }

@@ -382,8 +382,8 @@ export const createLimiter = max => {
 // How long requests to a service that's down fail unsent before one of them
 // checks it again.
 export const OUTAGE_CHECK_MS = 60 * 1000
-// Failures in a row, with no success between them, that make an outage. One
-// alone can be that request's own: $rerank answers 503 for a row it can't score.
+// Failures in a row that make the next request a check. They can be those rows'
+// own ($rerank answers 503 for a row it can't score): a failed check is an outage.
 const OUTAGE_FAILURES = 2
 
 /**
@@ -391,22 +391,34 @@ const OUTAGE_FAILURES = 2
  * two their retries, not every row. While it's down, requests fail at once with
  * its error and skipped: true. Once a check is due, the next request is sent,
  * without retries, and those asked for meanwhile wait for its answer. It's also
- * a gate runWithConcurrency can hold its queue on until the check is due.
+ * a gate runWithConcurrency can hold its queue on until the check is due, and
+ * which tells it when to send a row from elsewhere in the queue as the check.
  */
 export const createOutageGuard = ({ checkMs = OUTAGE_CHECK_MS, now = Date.now, sleep = defaultSleep } = {}) => {
   let error = null
   let failures = 0
   let checkAt = 0
   let check = null
-  let hadOutage = false
+  let inOutage = false
+  let outages = 0
   let generation = 0
 
+  const noteSuccess = () => {
+    error = null
+    failures = 0
+    inOutage = false
+  }
   const noteFailure = (failure, isCheck) => {
     failures += 1
-    if(isCheck || (!error && failures >= OUTAGE_FAILURES)) {
+    if(isCheck) {
+      if(!inOutage)
+        outages += 1
+      inOutage = true
       error = failure
-      hadOutage = true
       checkAt = now() + checkMs
+    } else if(!error && failures >= OUTAGE_FAILURES) {
+      error = failure
+      checkAt = now()
     }
   }
   const send = async (sendRequest, opts, isCheck = false) => {
@@ -416,10 +428,8 @@ export const createOutageGuard = ({ checkMs = OUTAGE_CHECK_MS, now = Date.now, s
       return result
     if(result.reason === 'error' && isRetryableError(result.error))
       noteFailure(result.error, isCheck)
-    else if(result.ok || result.reason === 'error') {
-      error = null
-      failures = 0
-    }
+    else if(result.ok || result.reason === 'error')
+      noteSuccess()
     return result
   }
   const pausedForMs = () => error ? Math.max(checkAt - now(), 0) : 0
@@ -450,6 +460,8 @@ export const createOutageGuard = ({ checkMs = OUTAGE_CHECK_MS, now = Date.now, s
     },
     pausedForMs,
     isPaused: () => pausedForMs() > 0,
+    // Whether the next request will be sent as a check.
+    isCheckDue: () => Boolean(error) && !check && pausedForMs() === 0,
     // Resolves true once a check is due or maxMs has passed, false if cancelled.
     wait: async (isCancelled = () => false, { pollMs, maxMs = Infinity } = {}) => {
       const until = now() + maxMs
@@ -459,15 +471,16 @@ export const createOutageGuard = ({ checkMs = OUTAGE_CHECK_MS, now = Date.now, s
       }
       return true
     },
-    // Whether the service was found down since the last reset.
-    hadOutage: () => hadOutage,
+    // Whether the service is down, or may be: a check hasn't succeeded yet.
+    isDown: () => Boolean(error),
+    // How many times the service went down since the last reset.
+    outages: () => outages,
     // Forgets the outage. A request sent before this no longer counts.
     reset: () => {
       generation += 1
-      error = null
-      failures = 0
+      noteSuccess()
       check = null
-      hadOutage = false
+      outages = 0
     },
   }
 }

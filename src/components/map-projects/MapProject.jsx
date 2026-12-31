@@ -2887,7 +2887,7 @@ const MapProject = () => {
         shouldSkipRest: () => Boolean(rerankQuotaStopRef.current),
         outage: rerankOutageRef.current,
         isFailed: row => rerankFailedRowsRef.current.has(row.__index),
-        run: row => rerank(row.__index, true).catch(() => null),
+        run: (row, {once} = {}) => rerank(row.__index, true, true, once).catch(() => null),
       })
       if(!finished && isCurrentRun())
         setLoadingMatches(false)
@@ -4987,8 +4987,9 @@ const MapProject = () => {
   // (ocl_online#105 Phase 5) and defaults to isBulk; the debounced
   // scheduleRerank path passes isRunTraffic=true WITHOUT isBulk so a bulk-run
   // rerank is attributed to the run without doubling the setAutoMatched side
-  // effect the explicit bulk call already performs.
-  const rerank = async (_index, isBulk=false, isRunTraffic=isBulk) => {
+  // effect the explicit bulk call already performs. once sends it a single time,
+  // even during an outage.
+  const rerank = async (_index, isBulk=false, isRunTraffic=isBulk, once=false) => {
     const index = isNumber(_index) ? _index : rowIndex
     if(!isNumber(index)) return null
     // A run's rerank ends when the run stops, and a stopped run proposes no
@@ -5020,7 +5021,7 @@ const MapProject = () => {
       await rerankInFlight
       if(isStopped())
         return null
-      return rerank(index, true, isRunTraffic)
+      return rerank(index, true, isRunTraffic, once)
     }
     // Wait for any in-flight $lookups for this row's concepts. buildRerankRowsForRow
     // filters out nameless entries, so running before lookups complete silently
@@ -5039,7 +5040,7 @@ const MapProject = () => {
           return null
         // Another rerank for the row may have started meanwhile: join it.
         if(inFlightRerankRef.current.has(index))
-          return rerank(index, isBulk, isRunTraffic)
+          return rerank(index, isBulk, isRunTraffic, once)
       }
     }
     const rerankRows = buildRerankRowsForRow(index)
@@ -5113,7 +5114,8 @@ const MapProject = () => {
         isCancelled,
         onCapacity: noteCapacity,
         ...trackCapacityWait([index], {algo: 'reranker'}),
-        always: !isRunTraffic,
+        always: once || !isRunTraffic,
+        ...(once ? {maxRetries: 0} : {}),
       })
       if(result.reason === 'cancelled') {
         rerankRerunNeededRef.current.delete(index)
