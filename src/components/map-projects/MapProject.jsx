@@ -2956,8 +2956,9 @@ const MapProject = () => {
             const rowId = row.__index
             const rowState = { ...(next[rowId] || {}) }
             _selectedAlgos.forEach(algo => { rowState[algo.id] = -1 })
-            // A rerank an earlier run left throttled is this run's to retry.
-            if(rowState.rerank === -4)
+            // A rerank an earlier run left throttled, or failed, is this run's to
+            // retry. An AI-only run doesn't rerank, so there it stays failed.
+            if(rowState.rerank === -4 || (rowState.rerank === -2 && _selectedAlgos.length))
               rowState.rerank = -1
             next[rowId] = rowState
           })

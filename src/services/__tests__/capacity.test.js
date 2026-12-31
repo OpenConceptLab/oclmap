@@ -839,6 +839,7 @@ test('createOutageGuard: requests asked for during a check wait for it, and are 
   const waiting = guard.request(other.send, opts)
   await nextTick()
   assert.equal(other.sent.length, 0)
+  assert.equal(guard.isCheckDue(), false, 'one is under way')
   answer(ok())
   assert.equal((await check).ok, true)
   assert.deepEqual((await waiting).response.data, ['other'])
@@ -856,6 +857,18 @@ test('createOutageGuard: requests waiting on a check that fails are skipped', as
   await check
   assert.equal((await waiting).skipped, true)
   assert.equal(other.sent.length, 0)
+})
+
+test('createOutageGuard: a check that fails after another request succeeded is an ordinary failure', async () => {
+  const {clock, guard, opts} = await outageSetup()
+  clock.t += 60000
+  let fail
+  const check = guard.request(() => new Promise((_, reject) => { fail = reject }), opts)
+  await nextTick()
+  await guard.request(scripted(ok()).send, {...opts, always: true})
+  fail(down)
+  await check
+  assert.deepEqual([guard.isDown(), guard.isPaused(), guard.outages()], [false, false, 1])
 })
 
 test('createOutageGuard: Stop ends a wait on a check that never answers', async () => {

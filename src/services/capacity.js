@@ -410,7 +410,8 @@ export const createOutageGuard = ({ checkMs = OUTAGE_CHECK_MS, now = Date.now, s
   }
   const noteFailure = (failure, isCheck) => {
     failures += 1
-    if(isCheck) {
+    // Without an error, another request succeeded while this check was out.
+    if(isCheck && error) {
       if(!inOutage)
         outages += 1
       inOutage = true

@@ -217,8 +217,9 @@ export const requestSingleMatch = async (send, { retryOptions = {} } = {}) => {
   }
 }
 
-// How long a run's final rerank pass waits for a reranker that's down, each time.
-export const RERANK_OUTAGE_HOLD_MS = 3 * 60 * 1000
+// How long a run's final rerank pass waits for a reranker that's down, each time:
+// three checks a minute apart, and some slack, as timers run late.
+export const RERANK_OUTAGE_HOLD_MS = 3.5 * 60 * 1000
 
 /**
  * A run's final rerank pass: runWithConcurrency, holding the queue while the
