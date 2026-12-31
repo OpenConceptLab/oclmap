@@ -71,7 +71,7 @@ import { OperationsContext } from '../app/LayoutContext';
 import APIService, { getThrottlingDetails, isTransientNetworkError, retryWithBackoff } from '../../services/APIService';
 import { matchToken, lookupTokenFor, needsSessionToken, needsSessionLookupToken, withoutTokens, withSavedTokenURL, withoutLocalKeys, isAbsoluteURL } from '../../services/tokenScope'
 import { buildAttributionHeaders, buildConfigSnapshot, findRerunParent, summarizeRunCompletion, matchesOnOCL } from '../../services/attribution'
-import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
+import { CAPACITY_LIMIT, RATE_LIMIT, CAPACITY_WAIT_CAP_MS, HEAVY_REQUEST_TIMEOUT_MS, LIGHT_REQUEST_TIMEOUT_MS, createCapacityGate, createLimiter, createOutageGuard, isRetryableError, requestWithCapacityRetry, sleepUnlessCancelled, untilCancelled } from '../../services/capacity'
 import { decideNewProjectGate, getOwnersToken } from '../../common/mapProjects'
 import { getAPIURL, highlightTexts, dropVersion, getCurrentUser, hasAuthGroup, hasCapability, getMapperPreview, getNewProjectBlockReason, getAvailableOwner, downloadObject, currentUserToken, refreshCapabilitiesAndAIAssistantUsage, refreshAIAssistantUsageCache, keepAIAssistantUsageFromReply, isLoggedIn, signInWait } from '../../common/utils';
 import { withoutAIAssistantUsage } from '../../common/aiAssistantUsage';
@@ -124,7 +124,7 @@ import MapperQuotaChip from './MapperQuotaChip'
 import MapProjectBreadcrumb from './MapProjectBreadcrumb'
 import { getPreviewLimitError, isAIPreviewLimitError, isPreviewLimitError } from './previewLimits'
 import { fetchNewProjectNotice } from '../common/useCapabilityNote'
-import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
+import { formatRowNumbers, rowNumberOf, runMatchBatch, requestSingleMatch, runRerankPass, runWithConcurrency, INTERACTIVE_WAIT_CAP_MS } from './matchBatch'
 import { getAIAssistantChoices, getModelUsed, getPromptTemplateKey, createLatestRequestGate } from './aiVisibility'
 import { DEFAULT_ENCODER_MODEL } from './rerankerModels'
 import { normalizeAlgorithmInvocation, hasSuccessfulAlgorithmResponse, getAlgorithmStagesFromResponses, lookupStatusRank, buildRecommendableConceptEntry, buildRerankRow, conceptDefHasUsableName, stripConstantClassAndDatatype, buildLookupConceptUrl, serializeCandidates, toStoredRowMatchState } from './normalizers'
@@ -311,6 +311,14 @@ const MapProject = () => {
   const rerankLimiterRef = React.useRef(null)
   if(!rerankLimiterRef.current)
     rerankLimiterRef.current = createLimiter(RERANK_MAX_IN_FLIGHT)
+  // Once a run finds the reranker down, its other rows don't wait and retry too.
+  const rerankOutageRef = React.useRef(null)
+  if(!rerankOutageRef.current)
+    rerankOutageRef.current = createOutageGuard()
+  // Rows whose last rerank failed, for the run's final pass and its notice.
+  const rerankFailedRowsRef = React.useRef(new Set())
+  // The run's rows until its final rerank pass ends, else null.
+  const rerankRunRowsRef = React.useRef(null)
   // The requests waiting for capacity now, each with its rows, for the
   // "Waiting for capacity" notices.
   const capacityWaitsRef = React.useRef(new Map())
@@ -2717,6 +2725,9 @@ const MapProject = () => {
     // stopped run can't carry on once the next one starts (ocl_issues#2849).
     const isRunStopped = () => Boolean(abortRef.current || !isCurrentRun())
     throttledRunRowsRef.current = {}
+    rerankOutageRef.current.reset()
+    rerankFailedRowsRef.current = new Set()
+    rerankRunRowsRef.current = null
 
     // Function to process a single batch
     const processBatch = async (_repo, rowBatch, algo) => {
@@ -2870,11 +2881,13 @@ const MapProject = () => {
     // Reranks the run's rows, at most maxConcurrent at once, through the same
     // limiter as every other rerank. Stop returns at once.
     const processRerankWithConcurrency = async (_rows, maxConcurrent = 2) => {
-      const finished = await runWithConcurrency(_rows, {
+      const finished = await runRerankPass(_rows, {
         concurrency: maxConcurrent,
         shouldAbort: isRunStopped,
         shouldSkipRest: () => Boolean(rerankQuotaStopRef.current),
-        run: row => rerank(row.__index, true).catch(() => null),
+        outage: rerankOutageRef.current,
+        isFailed: row => rerankFailedRowsRef.current.has(row.__index),
+        run: (row, {once} = {}) => rerank(row.__index, true, true, once).catch(() => null),
       })
       if(!finished && isCurrentRun())
         setLoadingMatches(false)
@@ -2943,8 +2956,9 @@ const MapProject = () => {
             const rowId = row.__index
             const rowState = { ...(next[rowId] || {}) }
             _selectedAlgos.forEach(algo => { rowState[algo.id] = -1 })
-            // A rerank an earlier run left throttled is this run's to retry.
-            if(rowState.rerank === -4)
+            // A rerank an earlier run left throttled, or failed, is this run's to
+            // retry. An AI-only run doesn't rerank, so there it stays failed.
+            if(rowState.rerank === -4 || (rowState.rerank === -2 && _selectedAlgos.length))
               rowState.rerank = -1
             next[rowId] = rowState
           })
@@ -2952,6 +2966,8 @@ const MapProject = () => {
           return next
         })
         isBulkMatchRunningRef.current = true
+        if(_selectedAlgos.length)
+          rerankRunRowsRef.current = new Set(map(rowsToProcess, '__index'))
         try {
           for(const algo of _selectedAlgos) {
             if(isRunStopped()) break
@@ -2974,6 +2990,8 @@ const MapProject = () => {
           rowsToProcess
         if(_selectedAlgos.length)
           await processRerankWithConcurrency(finishedRows, 2)
+        if(isCurrentRun())
+          rerankRunRowsRef.current = null
         const runAIStep = Boolean(inAIAssistantGroup && autoRunAIAnalysis && !isRunStopped())
         if(runAIStep)
           await new Promise(resolve => setTimeout(resolve, 1000))
@@ -3009,6 +3027,11 @@ const MapProject = () => {
             count: uniq(flatten(values(rowsByAlgo))).length,
             details: describeRows(rowsByAlgo),
           }))
+        }
+        const unrankedRows = map(rowsToProcess, '__index').filter(index => rerankFailedRowsRef.current.has(index))
+        if(!isRunStopped() && unrankedRows.length) {
+          projectLog({action: 'auto_match_rows_unranked', extras: {row_indexes: unrankedRows}})
+          endOfRunNotices.push(t('map_project.auto_match_rows_unranked', {count: unrankedRows.length, rows: formatRowNumbers(unrankedRows)}))
         }
         // Rows the server stayed too busy for weren't run: say so apart from
         // the failures (ocl_issues#2849).
@@ -3052,6 +3075,8 @@ const MapProject = () => {
         // way (ocl_issues#2849).
         if(runStarted)
           scheduleAutoSave(isRunStopped() ? 'auto_match_stopped' : 'auto_match')
+        if(isCurrentRun())
+          rerankRunRowsRef.current = null
         await closeRun(isRunStopped())
         refreshMapperQuotaCache()
       }
@@ -4963,8 +4988,9 @@ const MapProject = () => {
   // (ocl_online#105 Phase 5) and defaults to isBulk; the debounced
   // scheduleRerank path passes isRunTraffic=true WITHOUT isBulk so a bulk-run
   // rerank is attributed to the run without doubling the setAutoMatched side
-  // effect the explicit bulk call already performs.
-  const rerank = async (_index, isBulk=false, isRunTraffic=isBulk) => {
+  // effect the explicit bulk call already performs. once sends it a single time,
+  // even during an outage.
+  const rerank = async (_index, isBulk=false, isRunTraffic=isBulk, once=false) => {
     const index = isNumber(_index) ? _index : rowIndex
     if(!isNumber(index)) return null
     // A run's rerank ends when the run stops, and a stopped run proposes no
@@ -4996,7 +5022,7 @@ const MapProject = () => {
       await rerankInFlight
       if(isStopped())
         return null
-      return rerank(index, true, isRunTraffic)
+      return rerank(index, true, isRunTraffic, once)
     }
     // Wait for any in-flight $lookups for this row's concepts. buildRerankRowsForRow
     // filters out nameless entries, so running before lookups complete silently
@@ -5015,7 +5041,7 @@ const MapProject = () => {
           return null
         // Another rerank for the row may have started meanwhile: join it.
         if(inFlightRerankRef.current.has(index))
-          return rerank(index, isBulk, isRunTraffic)
+          return rerank(index, isBulk, isRunTraffic, once)
       }
     }
     const rerankRows = buildRerankRowsForRow(index)
@@ -5052,6 +5078,7 @@ const MapProject = () => {
     let settleInFlight
     const ownInFlight = new Promise(resolve => { settleInFlight = resolve })
     inFlightRerankRef.current.set(index, ownInFlight)
+    rerankFailedRowsRef.current.delete(index)
     markAlgo(index, 'rerank', 0)
     const service = APIService.concepts().appendToUrl('$rerank/')
     const isCancelled = isStopped
@@ -5079,7 +5106,7 @@ const MapProject = () => {
       sentRows = latestRerankRows.length ? latestRerankRows : rerankRows
       // service.request rejects on a non-2xx; service.post resolved a 5xx as if
       // it scored nothing, and never settled on a 429. A 429 is waited out.
-      const result = await requestWithCapacityRetry(() => service.request('POST', {
+      const result = await rerankOutageRef.current.request(() => service.request('POST', {
         q: query,
         rows: sentRows,
         ...(encoderModel ? { encoder_model: encoderModel } : {})
@@ -5088,6 +5115,8 @@ const MapProject = () => {
         isCancelled,
         onCapacity: noteCapacity,
         ...trackCapacityWait([index], {algo: 'reranker'}),
+        always: once || !isRunTraffic,
+        ...(once ? {maxRetries: 0} : {}),
       })
       if(result.reason === 'cancelled') {
         rerankRerunNeededRef.current.delete(index)
@@ -5109,7 +5138,8 @@ const MapProject = () => {
           return null
         if(handlePreviewLimitError(result.error, index, 'rerank', {isRun: isRunTraffic, stopPhase: 'rerank'}))
           return null
-        log({action: 'rerank_failed', description: `Rerank failed with ${encoderModel}`, extras: {status: result.error?.response?.status || null, error: result.error?.response?.data?.detail || result.error?.message || null}}, index)
+        log({action: 'rerank_failed', description: `Rerank failed with ${encoderModel}`, extras: {status: result.error?.response?.status || null, error: result.error?.response?.data?.detail || result.error?.message || null, ...(result.skipped ? {skipped: true} : {})}}, index)
+        rerankFailedRowsRef.current.add(index)
         markAlgo(index, 'rerank', -2)
         return null
       }
@@ -5166,6 +5196,7 @@ const MapProject = () => {
       return response
     } catch (e) {
       log({action: 'rerank_failed', description: `Rerank failed with ${encoderModel}`, extras: {error: e?.message || null}}, index)
+      rerankFailedRowsRef.current.add(index)
       markAlgo(index, 'rerank', -2)
       return null
     } finally {
@@ -5206,12 +5237,14 @@ const MapProject = () => {
     // active automatch_run_id (algorithm_id 'reranker') instead of defaulting
     // to mapper-ui-manual. Internally consistent: if we treat this as a
     // bulk-run rerank for gating, we attribute it to the run.
-    const isRunTraffic = Boolean(isBulkMatchRunningRef.current && bulkMatchAlgoIdsRef.current.length > 0)
+    const isMatching = Boolean(isBulkMatchRunningRef.current && bulkMatchAlgoIdsRef.current.length > 0)
+    // A row whose lookups end after matching is still the run's.
+    const isRunTraffic = isMatching || Boolean(rerankRunRowsRef.current?.has(rowIndex))
     // An algorithm the server stayed too busy for (-4), or that isn't
     // available to this user (-3), is settled too: the row's other
     // candidates still get ranked (ocl_issues#2849).
     const isSettled = value => value === 1 || value === -2 || value === -3 || value === -4
-    if(isRunTraffic) {
+    if(isMatching) {
       // Bulk auto-match: wait until all selected algos are done (success or failed) for this row.
       const allDone = bulkMatchAlgoIdsRef.current.every(id => isSettled(stage[id]))
       if(!allDone) return

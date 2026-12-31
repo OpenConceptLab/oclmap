@@ -264,6 +264,14 @@ test('an AI-only run stopped by the AI quota is partial', () => {
   assert.deepEqual(r, { completed_rows: 1, failed_rows: 0, completion_status: 'partial' })
 })
 
+test('a failed rerank (-2) makes the run partial; the row still counts as completed', () => {
+  const rowStages = { 0: {'ocl-search': 1, rerank: -2}, 1: {'ocl-search': 1, rerank: 1} }
+  assert.deepEqual(
+    summarizeRunCompletion({rowStages, rowIndices: [0, 1], algoIds: ['ocl-search']}),
+    { completed_rows: 2, failed_rows: 0, completion_status: 'partial' }
+  )
+})
+
 test('a throttled rerank doesn\'t make an AI-only run partial', () => {
   const rowStages = { 0: {recommend: 1, rerank: -4}, 1: {recommend: 1} }
   const r = summarizeRunCompletion({ rowStages, rowIndices: [0, 1], algoIds: [], aiOnly: true })

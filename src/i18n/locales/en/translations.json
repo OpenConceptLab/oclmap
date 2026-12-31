@@ -389,6 +389,8 @@
     "auto_match_selected_rows_note_no_count": "Select rows in the left panel to enable this option",
     "auto_match_rows_failed": "Matching failed for {{count}} input row(s), so they're missing candidates: {{details}}. Rows count from the first data row of your file. Run AutoMatch on those rows again to retry them.",
     "auto_match_rows_failed_algorithm": "{{algorithm}} on row(s) {{rows}}",
+    "auto_match_rows_unranked_one": "The reranker was unavailable for {{count}} input row, so its candidates are unranked: row {{rows}}. Run AutoMatch on that row again later to rank them.",
+    "auto_match_rows_unranked_other": "The reranker was unavailable for {{count}} input rows, so their candidates are unranked: rows {{rows}}. Run AutoMatch on those rows again later to rank them.",
     "match_request_failed": "Couldn't get candidates ({{error}}). Try again.",
     "waiting_for_capacity": "Waiting for capacity: results may take longer due to demand",
     "waiting_for_capacity_short": "Waiting for capacity",

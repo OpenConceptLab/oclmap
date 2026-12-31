@@ -12,8 +12,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { formatRowNumbers, isRetryableMatchError, rowNumberOf, runMatchBatch, requestSingleMatch, runWithConcurrency } from '../matchBatch.js'
-import { createCapacityGate } from '../../../services/capacity.js'
+import { formatRowNumbers, isRetryableMatchError, rowNumberOf, runMatchBatch, requestSingleMatch, runRerankPass, runWithConcurrency, RERANK_OUTAGE_HOLD_MS } from '../matchBatch.js'
+import { createCapacityGate, createLimiter, createOutageGuard, OUTAGE_CHECK_MS } from '../../../services/capacity.js'
 import { createLatestRequestGate } from '../aiVisibility.js'
 
 const NO_WAIT = {baseDelayMs: 0}
@@ -556,4 +556,168 @@ test('runWithConcurrency: a pause that keeps extending holds the queue for maxHo
   clearInterval(timer)
   assert.equal(ran.length, 2)
   assert.ok(ran[0] >= 140 && ran[0] < 1000, `first batch went out at ${ran[0]} ms`)
+})
+
+// ── runRerankPass: the run's final rerank pass, with its queue, limiter and
+// outage guard ──
+
+const CHECK_MS = 60
+// isUp(row, ms since the start, requests sent so far) => whether it's ranked.
+const rerankRun = ({count, isUp, shouldAbort = () => false, maxHoldMs = 1500, checkMs = CHECK_MS, answerMs = () => 1, failedBefore = []}) => {
+  const outage = createOutageGuard({checkMs})
+  const limiter = createLimiter(2)
+  const ranked = new Set()
+  const failed = new Set(failedBefore)
+  const everFailed = new Set()
+  const asked = []
+  const sent = []
+  const startedAt = Date.now()
+  const rerankRow = async (row, {once = false} = {}) => {
+    asked.push(row)
+    const release = await limiter.acquire({isCancelled: shouldAbort, pollMs: 2})
+    if(!release)
+      return
+    const result = await outage.request(async () => {
+      const nth = sent.push(row)
+      await new Promise(resolve => setTimeout(resolve, answerMs(row)))
+      if(!isUp(row, Date.now() - startedAt, nth))
+        throw httpError(503)
+      return ok([])
+    }, {isCancelled: shouldAbort, baseDelayMs: 2, backoffFactor: 1, pollMs: 2, always: once, ...(once ? {maxRetries: 0} : {})})
+    release()
+    failed.delete(row)
+    if(result.ok)
+      ranked.add(row)
+    else if(result.reason === 'error') {
+      failed.add(row)
+      everFailed.add(row)
+    }
+  }
+  const run = () => runRerankPass([...Array(count).keys()], {
+    outage, maxHoldMs, shouldAbort, pollMs: 2, concurrency: 2, run: rerankRow, isFailed: row => failed.has(row), random: () => 0.5,
+  })
+  return {run, outage, ranked, failed, everFailed, asked, sent}
+}
+
+test('runRerankPass: every row is ranked when the reranker comes back during the pass', async () => {
+  const pass = rerankRun({count: 60, isUp: (row, ms) => ms < 10 || ms > 100})
+  assert.equal(await pass.run(), true)
+  assert.equal(pass.ranked.size, 60)
+})
+
+test('runRerankPass: every row is ranked when the reranker is down as the pass starts, then comes back', async () => {
+  const pass = rerankRun({count: 12, isUp: (row, ms) => ms > 100})
+  await pass.run()
+  assert.equal(pass.ranked.size, 12)
+})
+
+test('runRerankPass: one row that always fails costs no other row its rank', async () => {
+  const pass = rerankRun({count: 60, isUp: row => row !== 5})
+  await pass.run()
+  assert.equal(pass.ranked.size, 59)
+  assert.deepEqual([...pass.failed], [5])
+  assert.equal(pass.sent.filter(row => row === 5).length, 3)
+})
+
+test('runRerankPass: two rows in a row that always fail are not an outage, and cost no other row its rank', async () => {
+  // The rows after them answer slowly, so no success comes between their failures.
+  const pass = rerankRun({count: 60, isUp: row => row !== 20 && row !== 21, answerMs: row => row === 22 || row === 23 ? 30 : 1})
+  await pass.run()
+  assert.equal(pass.outage.outages(), 0)
+  assert.equal(pass.ranked.size, 58)
+  assert.deepEqual([...pass.failed].sort(), [20, 21])
+  assert.equal(pass.asked.length, 60)
+})
+
+test('runRerankPass: eight rows in a row that always fail cost no other row its rank', async () => {
+  const pass = rerankRun({count: 60, isUp: row => row < 20 || row > 27, maxHoldMs: CHECK_MS})
+  await pass.run()
+  assert.equal(pass.outage.outages(), 0)
+  assert.equal(pass.ranked.size, 52)
+  assert.deepEqual([...pass.failed].sort(), [20, 21, 22, 23, 24, 25, 26, 27])
+})
+
+test('runRerankPass: each outage has its own maxHoldMs', async () => {
+  // Each: three rows' 3 attempts and 3 failed checks, so a hold of 3 checks.
+  const isDown = nth => (nth > 10 && nth <= 22) || (nth > 50 && nth <= 62)
+  const pass = rerankRun({count: 60, isUp: (row, ms, nth) => !isDown(nth), maxHoldMs: 5 * CHECK_MS})
+  await pass.run()
+  assert.equal(pass.outage.outages(), 2)
+  assert.equal(pass.ranked.size, 60)
+})
+
+test('runRerankPass: only the rows an outage failed are asked for again', async () => {
+  const pass = rerankRun({count: 60, isUp: (row, ms, nth) => nth <= 10 || nth > 22})
+  await pass.run()
+  assert.equal(pass.ranked.size, 60)
+  assert.ok(pass.everFailed.size > 3 && pass.everFailed.size < 15, `${pass.everFailed.size} rows failed`)
+  assert.deepEqual(pass.asked.slice(60).sort((a, b) => a - b), [...pass.everFailed].sort((a, b) => a - b))
+})
+
+test('runRerankPass: rows an outage failed are ranked even when others always fail, which are sent once more', async () => {
+  const isBad = row => row >= 5 && row <= 12
+  const pass = rerankRun({count: 60, isUp: (row, ms, nth) => !isBad(row) && (nth <= 60 || nth > 72)})
+  await pass.run()
+  assert.equal(pass.outage.outages(), 1)
+  assert.deepEqual([...pass.failed].sort((a, b) => a - b), [5, 6, 7, 8, 9, 10, 11, 12])
+  assert.equal(pass.ranked.size, 52)
+  assert.equal(pass.sent.filter(row => row === 5).length, 4)
+})
+
+test('runRerankPass: rows an outage failed are ranked even when the last rows always fail', async () => {
+  const pass = rerankRun({count: 60, isUp: (row, ms, nth) => row < 52 && (nth <= 10 || nth > 22), maxHoldMs: 5 * CHECK_MS})
+  await pass.run()
+  assert.equal(pass.outage.outages(), 2)
+  assert.equal(pass.ranked.size, 52)
+})
+
+test('runRerankPass: rows are not asked for again when the reranker never came back', async () => {
+  const pass = rerankRun({count: 60, isUp: (row, ms, nth) => nth <= 10, maxHoldMs: 2 * CHECK_MS})
+  await pass.run()
+  assert.equal(pass.ranked.size, 10)
+  assert.equal(pass.asked.length, 60)
+})
+
+test('runRerankPass: rows that failed before the pass are not asked for twice when the reranker goes down for good', async () => {
+  // Down, back for the pass's first rows, then down for good.
+  const isUp = (row, ms, nth) => nth > 12 && nth <= 22
+  const pass = rerankRun({count: 60, isUp, maxHoldMs: 5 * CHECK_MS, failedBefore: [...Array(60).keys()]})
+  await pass.run()
+  assert.equal(pass.outage.outages(), 2)
+  assert.ok(pass.asked.length < 75, `${pass.asked.length} asked`)
+})
+
+test('runRerankPass: the wait covers three checks even when timers are late', async () => {
+  // Down for three rows' 3 attempts and 3 checks, so the fourth check succeeds.
+  const checkMs = 200
+  const pass = rerankRun({count: 20, isUp: (row, ms, nth) => nth > 12, checkMs, maxHoldMs: checkMs * RERANK_OUTAGE_HOLD_MS / OUTAGE_CHECK_MS})
+  const wait = pass.outage.wait
+  pass.outage.wait = async (...args) => {
+    const result = await wait(...args)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    return result
+  }
+  await pass.run()
+  assert.equal(pass.ranked.size, 20)
+})
+
+test('runRerankPass: a lasting outage ends the pass after maxHoldMs, with few calls', async () => {
+  const pass = rerankRun({count: 200, isUp: () => false, maxHoldMs: 200})
+  const startedAt = Date.now()
+  assert.equal(await pass.run(), true)
+  assert.ok(Date.now() - startedAt < 1000)
+  assert.equal(pass.failed.size, 200)
+  assert.ok(pass.sent.length < 20, `${pass.sent.length} calls`)
+})
+
+test('runRerankPass: Stop ends the hold', async () => {
+  let stopped = false
+  const pass = rerankRun({count: 20, isUp: () => false, shouldAbort: () => stopped, checkMs: 10000, maxHoldMs: 30000})
+  const running = pass.run()
+  while(!pass.outage.isPaused())
+    await new Promise(resolve => setTimeout(resolve, 2))
+  stopped = true
+  const stoppedAt = Date.now()
+  assert.equal(await running, false)
+  assert.ok(Date.now() - stoppedAt < 1000)
 })

@@ -378,3 +378,110 @@ export const createLimiter = max => {
   }
   return { acquire, active: () => active, waiting: () => waiting.length }
 }
+
+// How long requests to a service that's down fail unsent before one of them
+// checks it again.
+export const OUTAGE_CHECK_MS = 60 * 1000
+// Failures in a row that make the next request a check. They can be those rows'
+// own ($rerank answers 503 for a row it can't score): a failed check is an outage.
+const OUTAGE_FAILURES = 2
+
+/**
+ * Shared by a run's requests to one service, so its outage costs a request or
+ * two their retries, not every row. While it's down, requests fail at once with
+ * its error and skipped: true. Once a check is due, the next request is sent,
+ * without retries, and those asked for meanwhile wait for its answer. It's also
+ * a gate runWithConcurrency can hold its queue on until the check is due, and
+ * which tells it when to send a row from elsewhere in the queue as the check.
+ */
+export const createOutageGuard = ({ checkMs = OUTAGE_CHECK_MS, now = Date.now, sleep = defaultSleep } = {}) => {
+  let error = null
+  let failures = 0
+  let checkAt = 0
+  let check = null
+  let inOutage = false
+  let outages = 0
+  let generation = 0
+
+  const noteSuccess = () => {
+    error = null
+    failures = 0
+    inOutage = false
+  }
+  const noteFailure = (failure, isCheck) => {
+    failures += 1
+    // Without an error, another request succeeded while this check was out.
+    if(isCheck && error) {
+      if(!inOutage)
+        outages += 1
+      inOutage = true
+      error = failure
+      checkAt = now() + checkMs
+    } else if(!error && failures >= OUTAGE_FAILURES) {
+      error = failure
+      checkAt = now()
+    }
+  }
+  const send = async (sendRequest, opts, isCheck = false) => {
+    const sentIn = generation
+    const result = await requestWithCapacityRetry(sendRequest, opts)
+    if(sentIn !== generation)
+      return result
+    if(result.reason === 'error' && isRetryableError(result.error))
+      noteFailure(result.error, isCheck)
+    else if(result.ok || result.reason === 'error')
+      noteSuccess()
+    return result
+  }
+  const pausedForMs = () => error ? Math.max(checkAt - now(), 0) : 0
+
+  return {
+    // Takes requestWithCapacityRetry's arguments, plus always: send it even
+    // during an outage, with its retries, for a request made by hand.
+    request: async (sendRequest, { always = false, ...opts } = {}) => {
+      while(error && !always) {
+        if(check) {
+          const { settled } = await untilCancelled(check, opts.isCancelled, { pollMs: opts.pollMs })
+          if(!settled)
+            return { ok: false, reason: 'cancelled', error, attempts: 0, waitedMs: 0 }
+          continue
+        }
+        if(pausedForMs() > 0)
+          return { ok: false, reason: 'error', error, attempts: 0, waitedMs: 0, skipped: true }
+        const ownCheck = send(sendRequest, { ...opts, maxRetries: 0 }, true)
+        check = ownCheck
+        try {
+          return await ownCheck
+        } finally {
+          if(check === ownCheck)
+            check = null
+        }
+      }
+      return send(sendRequest, opts)
+    },
+    pausedForMs,
+    isPaused: () => pausedForMs() > 0,
+    // Whether the next request will be sent as a check.
+    isCheckDue: () => Boolean(error) && !check && pausedForMs() === 0,
+    // Resolves true once a check is due or maxMs has passed, false if cancelled.
+    wait: async (isCancelled = () => false, { pollMs, maxMs = Infinity } = {}) => {
+      const until = now() + maxMs
+      while(pausedForMs() > 0 && now() < until) {
+        if(!(await sleepUnlessCancelled(Math.min(pausedForMs(), until - now(), pollMs || POLL_MS), isCancelled, { sleep, pollMs })))
+          return false
+      }
+      return true
+    },
+    // Whether the service is down, or may be: a check hasn't succeeded yet.
+    isDown: () => Boolean(error),
+    // How many times the service went down since the last reset.
+    outages: () => outages,
+    // Forgets the outage. A request sent before this no longer counts.
+    reset: () => {
+      generation += 1
+      noteSuccess()
+      check = null
+      outages = 0
+    },
+  }
+}
